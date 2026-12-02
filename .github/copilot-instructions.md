@@ -36,7 +36,6 @@ All data sources implement `EnvVarConvertible` (`to_env_vars() -> EnvVars`).
 | `tenant-service version` | Set workload version |
 | `tenant-service migrate up --dsn <dsn>` | DB migration (leader only) |
 | `tenant-service migrate check --dsn <dsn>` | Check migration status |
-| `tenant-service create-fga-model ...` | Create OpenFGA model (leader only) |
 | `tenant-service tenant create/list/delete/activate/deactivate/update` | Tenant management (actions) |
 | `tenant-service users list/invite/provision/update` | User management (actions) |
 

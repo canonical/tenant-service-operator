@@ -28,7 +28,6 @@ The Tenant Service is a Go application exposing:
 | `tenant-service serve` | Start the HTTP + gRPC server | Yes — Pebble service command |
 | `tenant-service migrate up --dsn <dsn>` | Run DB migrations | Yes — leader unit on DB ready |
 | `tenant-service migrate check --dsn <dsn>` | Check migration status | Yes — readiness gate |
-| `tenant-service create-fga-model` | Create OpenFGA authorization model | Yes — leader unit on OpenFGA ready |
 | `tenant-service version` | Print version | Yes — set workload version |
 | `tenant-service token` | Generate JWT access token | Yes — `get-access-token` action |
 
@@ -241,8 +240,7 @@ Executed in order; each returns `bool`. Short-circuit on failure:
 4. `_ensure_tenant_service_info` — Publish HTTP/gRPC URLs and the required scope (`authn_allowed_scope`) via `tenant-service-info` relation
 5. `_ensure_internal_ingress` — Submit Traefik route config
 6. `_ensure_database_migration` — Run `tenant-service migrate up` (leader only)
-7. `_ensure_openfga_model` — Run `tenant-service create-fga-model` (leader only)
-8. `_ensure_tls` — Sync CA certificates to workload container
+7. `_ensure_tls` — Sync CA certificates to workload container
 
 ### Final Step
 
@@ -361,7 +359,7 @@ juju integrate tenant-service:receive-ca-cert self-signed-certificates
 - [ ] `src/integrations.py` — DatabaseConfig, TracingData, OpenFGAIntegration, PeerData,
       TLSCertificates, InternalIngressData, OAuthIntegration
 - [ ] `src/constants.py`, `src/env_vars.py`, `src/exceptions.py`, `src/secret.py`
-- [ ] `src/cli.py` — CommandLine wrapper (version, migrate, create-fga-model)
+- [ ] `src/cli.py` — CommandLine wrapper (version, migrate)
 - [ ] `src/utils.py` — Conditions and helpers
 - [ ] `templates/internal-route.json.j2`
 - [ ] Unit tests (`tests/unit/`)

@@ -18,7 +18,3 @@ class MigrationError(CharmError):
 
 class MigrationCheckError(CharmError):
     """Error for database migration check."""
-
-
-class CreateFgaModelError(CharmError):
-    """Error when creating an OpenFGA authorization model."""

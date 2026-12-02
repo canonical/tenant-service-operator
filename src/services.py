@@ -22,7 +22,6 @@ from constants import (
 )
 from env_vars import DEFAULT_CONTAINER_ENV, EnvVarConvertible
 from exceptions import PebbleError
-from integrations import OpenFGAIntegrationData
 
 logger = logging.getLogger(__name__)
 
@@ -101,22 +100,6 @@ class WorkloadService:
         """Open the HTTP and gRPC ports on the Juju unit."""
         self._unit.open_port(protocol="tcp", port=PORT)
         self._unit.open_port(protocol="tcp", port=GRPC_PORT)
-
-    def create_openfga_model(self, openfga_data: OpenFGAIntegrationData) -> str:
-        """Create an OpenFGA authorization model.
-
-        Args:
-            openfga_data: The OpenFGA integration data.
-
-        Returns:
-            The model ID, or an empty string if creation failed.
-        """
-        model_id = self._cli.create_openfga_model(
-            openfga_data.url,
-            openfga_data.api_token,
-            openfga_data.store_id,
-        )
-        return model_id or ""
 
     def update_ca_certs(self) -> bool:
         """Update the CA certificates in the workload container.

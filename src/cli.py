@@ -13,7 +13,7 @@ from ops.pebble import Error, ExecError
 
 from constants import GRPC_PORT, WORKLOAD_SERVICE
 from env_vars import EnvVars
-from exceptions import CreateFgaModelError, MigrationCheckError, MigrationError
+from exceptions import MigrationCheckError, MigrationError
 
 VERSION_REGEX = re.compile(r"App Version:\s*(?P<version>\S+)\s*$")
 
@@ -50,44 +50,6 @@ class CommandLine:
             return None
         matched = VERSION_REGEX.search(stdout)
         return matched.group("version") if matched else None
-
-    def create_openfga_model(self, url: str, api_token: str, store_id: str) -> str:
-        """Create an OpenFGA authorization model.
-
-        Args:
-            url: The OpenFGA API URL.
-            api_token: The OpenFGA API token.
-            store_id: The OpenFGA store ID.
-
-        Returns:
-            The model ID.
-
-        Raises:
-            CreateFgaModelError: If the model creation fails or the response
-                does not contain a model ID.
-        """
-        cmd = [
-            "tenant-service",
-            "create-fga-model",
-            "--fga-api-url",
-            url,
-            "--fga-api-token",
-            api_token,
-            "--fga-store-id",
-            store_id,
-            "--format",
-            "json",
-        ]
-        try:
-            stdout, _ = self._run_cmd(cmd)
-        except Error as err:
-            logger.error("Failed to create the OpenFGA model: %s", err)
-            raise CreateFgaModelError from err
-        out = json.loads(stdout)
-        model_id = out.get("model_id")
-        if not model_id:
-            raise CreateFgaModelError("OpenFGA model creation response missing model_id")
-        return model_id
 
     def migrate_up(self, dsn: str, timeout: float = 120) -> None:
         """Run database migrations.

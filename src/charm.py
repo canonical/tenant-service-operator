@@ -58,7 +58,6 @@ from constants import (
     MIGRATION_COMPLETED,
     OAUTH_INTEGRATION_NAME,
     OPENFGA_INTEGRATION_NAME,
-    OPENFGA_MODEL_ID,
     OPENFGA_STORE_NAME,
     PEBBLE_READY_CHECK_NAME,
     PEER_INTEGRATION_NAME,
@@ -69,7 +68,6 @@ from constants import (
 )
 from exceptions import (
     CharmError,
-    CreateFgaModelError,
     MigrationCheckError,
     MigrationError,
     PebbleError,
@@ -485,34 +483,6 @@ class TenantServiceOperatorCharm(ops.CharmBase):
         self.peer_data[MIGRATION_COMPLETED] = self._workload_service.version
         return True
 
-    def _ensure_openfga_model(self) -> bool:
-        """Ensure the OpenFGA authorization model is created."""
-        if not self._config._config.get("authorization_enabled", True):
-            return True
-
-        if not self.openfga_integration.is_store_ready():
-            return False
-
-        if not peer_integration_exists(self):
-            return False
-
-        if self.peer_data[self._workload_service.version].get(OPENFGA_MODEL_ID):
-            return True
-
-        if not self.unit.is_leader():
-            return False
-
-        try:
-            openfga_model_id = self._workload_service.create_openfga_model(
-                self.openfga_integration.openfga_integration_data
-            )
-        except CreateFgaModelError:
-            logger.exception("Failed to create OpenFGA model")
-            return False
-
-        self.peer_data[self._workload_service.version] = {OPENFGA_MODEL_ID: openfga_model_id}
-        return True
-
     def _ensure_tls(self) -> bool:
         """Ensure TLS certificates are updated on both the charm and workload."""
         LOCAL_CHARM_CERTIFICATES_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -581,7 +551,6 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             self._ensure_tenant_service_info,
             self._ensure_internal_ingress,
             self._ensure_database_migration,
-            self._ensure_openfga_model,
             self._ensure_tls,
         ]:
             try:

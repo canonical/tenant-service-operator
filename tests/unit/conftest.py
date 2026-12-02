@@ -52,11 +52,6 @@ def create_state(
                         return_code=0,
                         stdout="",
                     ),
-                    testing.Exec(
-                        command_prefix=["tenant-service", "create-fga-model"],
-                        return_code=0,
-                        stdout='{"model_id": "01HT27W9Y00000000000000000"}',
-                    ),
                 },
             )
         ]
