@@ -274,7 +274,7 @@ resources:
   oci-image:
     type: oci-image
     description: OCI image for tenant-service
-    upstream-source: ghcr.io/canonical/tenant-service:v0.2.0
+    upstream-source: ghcr.io/canonical/tenant-service:v0.5.0
 
 parts:
   charm:
