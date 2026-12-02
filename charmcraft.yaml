@@ -167,10 +167,7 @@ actions:
       email:
         type: string
         description: Email address of the user to invite.
-      role:
-        type: string
-        description: Role to assign (e.g. admin, member).
-    required: [tenant-id, email, role]
+    required: [tenant-id, email]
   provision-user:
     description: Directly add a user to a tenant without an invitation flow.
     params:
@@ -180,23 +177,7 @@ actions:
       email:
         type: string
         description: Email address of the user to provision.
-      role:
-        type: string
-        description: Role to assign (e.g. admin, member).
-    required: [tenant-id, email, role]
-  update-user-role:
-    description: Update a user's role within a tenant.
-    params:
-      tenant-id:
-        type: string
-        description: ID of the tenant.
-      user-id:
-        type: string
-        description: ID of the user.
-      role:
-        type: string
-        description: New role for the user.
-    required: [tenant-id, user-id, role]
+    required: [tenant-id, email]
 
 requires:
   logging:

@@ -207,9 +207,8 @@ Actions that modify data run on the leader unit via the `tenant-service` CLI.
 | Action | Description | Parameters |
 |--------|-------------|------------|
 | `list-tenant-users` | List all users in a tenant | `tenant-id` (required) |
-| `invite-user` | Send an invitation email to join a tenant | `tenant-id` (required), `email` (required), `role` (required) |
-| `provision-user` | Directly add a user to a tenant (no invitation) | `tenant-id` (required), `email` (required), `role` (required) |
-| `update-user-role` | Update a user's role within a tenant | `tenant-id` (required), `user-id` (required), `role` (required) |
+| `invite-user` | Send an invitation email to join a tenant | `tenant-id` (required), `email` (required) |
+| `provision-user` | Directly add a user to a tenant (no invitation) | `tenant-id` (required), `email` (required) |
 
 ## 7. Secrets
 

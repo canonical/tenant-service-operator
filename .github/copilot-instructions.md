@@ -37,7 +37,7 @@ All data sources implement `EnvVarConvertible` (`to_env_vars() -> EnvVars`).
 | `tenant-service migrate up --dsn <dsn>` | DB migration (leader only) |
 | `tenant-service migrate check --dsn <dsn>` | Check migration status |
 | `tenant-service tenant create/list/delete/activate/deactivate/update` | Tenant management (actions) |
-| `tenant-service users list/invite/provision/update` | User management (actions) |
+| `tenant-service users list/invite/provision` | User management (actions) |
 
 ## Critical Workflows
 
@@ -84,7 +84,7 @@ All data sources implement `EnvVarConvertible` (`to_env_vars() -> EnvVars`).
 
 - **Auth**: `get-access-token`
 - **Tenant management**: `create-tenant`, `list-tenants`, `delete-tenant`, `activate-tenant`, `deactivate-tenant`, `update-tenant`
-- **User management**: `list-tenant-users`, `invite-user`, `provision-user`, `update-user-role`
+- **User management**: `list-tenant-users`, `invite-user`, `provision-user`
 
 ## Testing Strategy
 

@@ -212,7 +212,6 @@ class TenantServiceOperatorCharm(ops.CharmBase):
         self.framework.observe(self.on.list_tenant_users_action, self._on_list_tenant_users_action)
         self.framework.observe(self.on.invite_user_action, self._on_invite_user_action)
         self.framework.observe(self.on.provision_user_action, self._on_provision_user_action)
-        self.framework.observe(self.on.update_user_role_action, self._on_update_user_role_action)
 
         # Hydra token hook relation
         self.framework.observe(self.hydra_token_hook.on.ready, self._on_holistic_handler)
@@ -861,7 +860,6 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             result = self._cli.invite_user(
                 tenant_id=event.params["tenant-id"],
                 email=event.params["email"],
-                role=event.params["role"],
                 token=self._get_management_token(),
             )
             event.set_results({"output": result})
@@ -878,29 +876,11 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             result = self._cli.provision_user(
                 tenant_id=event.params["tenant-id"],
                 email=event.params["email"],
-                role=event.params["role"],
                 token=self._get_management_token(),
             )
             event.set_results({"output": result})
         except Exception as e:
             event.fail(f"Failed to provision user: {e}")
-
-    def _on_update_user_role_action(self, event: ops.ActionEvent) -> None:
-        """Handle the update-user-role action."""
-        if not container_connectivity(self):
-            event.fail("Workload container is not ready")
-            return
-
-        try:
-            result = self._cli.update_user_role(
-                tenant_id=event.params["tenant-id"],
-                user_id=event.params["user-id"],
-                role=event.params["role"],
-                token=self._get_management_token(),
-            )
-            event.set_results({"output": result})
-        except Exception as e:
-            event.fail(f"Failed to update user role: {e}")
 
     def _resource_reqs_from_config(self) -> ResourceRequirements:
         """Build resource requirements from charm config."""

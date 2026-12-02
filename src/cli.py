@@ -244,19 +244,18 @@ class CommandLine:
         )
         return stdout
 
-    def invite_user(self, tenant_id: str, email: str, role: str, token: str | None = None) -> str:
+    def invite_user(self, tenant_id: str, email: str, token: str | None = None) -> str:
         """Invite a user to a tenant.
 
         Args:
             tenant_id: The tenant ID.
             email: The user's email address.
-            role: The role to assign.
             token: Optional authentication token.
 
         Returns:
             The command output.
         """
-        cmd = ["tenant-service", "tenant", "users", "invite", tenant_id, email, role]
+        cmd = ["tenant-service", "tenant", "users", "invite", tenant_id, email]
         cmd.extend(self._grpc_flags(token))
         stdout, _ = self._run_cmd(
             cmd,
@@ -264,43 +263,18 @@ class CommandLine:
         )
         return stdout
 
-    def provision_user(
-        self, tenant_id: str, email: str, role: str, token: str | None = None
-    ) -> str:
+    def provision_user(self, tenant_id: str, email: str, token: str | None = None) -> str:
         """Provision a user for a tenant.
 
         Args:
             tenant_id: The tenant ID.
             email: The user's email address.
-            role: The role to assign.
             token: Optional authentication token.
 
         Returns:
             The command output.
         """
-        cmd = ["tenant-service", "tenant", "users", "provision", tenant_id, email, role]
-        cmd.extend(self._grpc_flags(token))
-        stdout, _ = self._run_cmd(
-            cmd,
-            exec_config=CmdExecConfig(service_context=WORKLOAD_SERVICE),
-        )
-        return stdout
-
-    def update_user_role(
-        self, tenant_id: str, user_id: str, role: str, token: str | None = None
-    ) -> str:
-        """Update a user's role in a tenant.
-
-        Args:
-            tenant_id: The tenant ID.
-            user_id: The user ID.
-            role: The new role to assign.
-            token: Optional authentication token.
-
-        Returns:
-            The command output.
-        """
-        cmd = ["tenant-service", "tenant", "users", "update", tenant_id, user_id, "--role", role]
+        cmd = ["tenant-service", "tenant", "users", "provision", tenant_id, email]
         cmd.extend(self._grpc_flags(token))
         stdout, _ = self._run_cmd(
             cmd,
