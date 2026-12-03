@@ -11,7 +11,6 @@ output "requires" {
   value = {
     logging         = "logging"
     tracing         = "tracing"
-    openfga         = "openfga"
     oauth           = "oauth"
     receive-ca-cert = "receive-ca-cert"
     pg-database     = "pg-database"

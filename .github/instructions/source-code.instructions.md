@@ -55,6 +55,6 @@ class SomeIntegration:
 
 ## Env Var Conflict Prevention
 
-When multiple sources set the same env var (e.g., `AUTHORIZATION_ENABLED`), the LAST
+When multiple sources set the same env var (e.g., `AUTHENTICATION_ENABLED`), the LAST
 source in the `render_pebble_layer()` call wins (dict.update order). Document which source
 is authoritative and ensure only one source sets each key.

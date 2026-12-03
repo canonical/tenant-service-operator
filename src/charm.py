@@ -30,10 +30,6 @@ from charms.observability_libs.v0.kubernetes_compute_resources_patch import (
     ResourceRequirements,
     adjust_resource_requirements,
 )
-from charms.openfga_k8s.v1.openfga import (
-    OpenFGARequires,
-    OpenFGAStoreRemovedEvent,
-)
 from charms.prometheus_k8s.v0.prometheus_scrape import MetricsEndpointProvider
 from charms.tempo_coordinator_k8s.v0.tracing import TracingEndpointRequirer
 from charms.tenant_service.v0.tenant_service_info import TenantServiceInfoProvider
@@ -57,8 +53,6 @@ from constants import (
     LOGGING_INTEGRATION_NAME,
     MIGRATION_COMPLETED,
     OAUTH_INTEGRATION_NAME,
-    OPENFGA_INTEGRATION_NAME,
-    OPENFGA_STORE_NAME,
     PEBBLE_READY_CHECK_NAME,
     PEER_INTEGRATION_NAME,
     PORT,
@@ -80,8 +74,6 @@ from integrations import (
     KratosLoginWebhookIntegration,
     KratosRegistrationWebhookIntegration,
     OAuthIntegration,
-    OpenFGAIntegration,
-    OpenFGAModelData,
     PeerData,
     TenantServiceInfoIntegration,
     TLSCertificates,
@@ -97,8 +89,6 @@ from utils import (
     database_resource_is_created,
     kratos_info_integration_exists,
     migration_is_ready,
-    openfga_integration_exists,
-    peer_integration_exists,
 )
 
 logger = logging.getLogger(__name__)
@@ -138,11 +128,6 @@ class TenantServiceOperatorCharm(ops.CharmBase):
         self.tenant_service_info_integration = TenantServiceInfoIntegration(
             self.tenant_service_info_provider
         )
-
-        self.openfga_requirer = OpenFGARequires(
-            self, store_name=OPENFGA_STORE_NAME, relation_name=OPENFGA_INTEGRATION_NAME
-        )
-        self.openfga_integration = OpenFGAIntegration(self.openfga_requirer)
 
         self.database_requirer = DatabaseRequires(
             self,
@@ -310,16 +295,6 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             self._on_internal_route_changed,
         )
 
-        # OpenFGA
-        self.framework.observe(
-            self.openfga_requirer.on.openfga_store_created,
-            self._on_holistic_handler,
-        )
-        self.framework.observe(
-            self.openfga_requirer.on.openfga_store_removed,
-            self._on_openfga_store_removed,
-        )
-
     @cached_property
     def _cached_internal_ingress(self) -> InternalIngressData:
         """Internal ingress data, computed once per charm instance."""
@@ -346,8 +321,6 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             self._cached_database_config,
             self._secrets,
             self._config,
-            OpenFGAModelData.load(self.peer_data[self._workload_service.version]),
-            self.openfga_integration.openfga_integration_data,
             oauth_provider_data,
             KratosInfoData.load(self.model, KRATOS_INFO_INTEGRATION_NAME),
         )
@@ -618,13 +591,6 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             except ops.pebble.Error:
                 logger.warning("Failed to stop workload service after database relation broken")
 
-    def _on_openfga_store_removed(self, event: OpenFGAStoreRemovedEvent) -> None:
-        """Handle the openfga-store-removed event."""
-        if self.unit.is_leader():
-            self.peer_data.pop(key=self._workload_service.version)
-
-        self._on_holistic_handler(event)
-
     def _on_resource_patch_failed(self, event: K8sResourcePatchFailedEvent) -> None:
         """Handle the resource-patch-failed event."""
         logger.error("Resource patching failed: %s", event.message)
@@ -673,20 +639,6 @@ class TenantServiceOperatorCharm(ops.CharmBase):
         if not database_resource_is_created(self):
             event.add_status(ops.WaitingStatus("Waiting for database creation"))
 
-        if self._config._config.get("authorization_enabled", True):
-            if not openfga_integration_exists(self):
-                event.add_status(
-                    ops.BlockedStatus(f"Missing integration {OPENFGA_INTEGRATION_NAME}")
-                )
-
-            if not self.openfga_integration.is_store_ready():
-                event.add_status(ops.WaitingStatus("Waiting for openfga store to be created"))
-
-            if not peer_integration_exists(self):
-                event.add_status(
-                    ops.WaitingStatus(f"Waiting for peer integration {PEER_INTEGRATION_NAME}")
-                )
-
         if not kratos_info_integration_exists(self):
             event.add_status(
                 ops.BlockedStatus(f"Missing integration {KRATOS_INFO_INTEGRATION_NAME}")
@@ -700,7 +652,7 @@ class TenantServiceOperatorCharm(ops.CharmBase):
         Returns:
             An access token if OAuth is configured and the exchange succeeds,
             otherwise None.  Callers that pass None to the CLI proceed without
-            authentication (suitable when authorization_enabled=False).
+            authentication.
         """
         provider_info = self.oauth_requirer.get_provider_info()
         if not provider_info or not provider_info.client_id or not provider_info.client_secret:

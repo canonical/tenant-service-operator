@@ -67,7 +67,6 @@ All data sources implement `EnvVarConvertible` (`to_env_vars() -> EnvVars`).
 - `kratos-info` (`kratos_info`) — Kratos admin endpoint URL
 
 ### Optional (existing libraries)
-- `openfga` (`openfga`) — Authorization model & tuple storage
 - `oauth` (`oauth`) — OAuth2/OIDC provider
 - `logging` (`loki_push_api`), `tracing` (`tracing`), `internal-route` (`traefik_route`), `receive-ca-cert` (`certificate_transfer`)
 
@@ -78,7 +77,7 @@ All data sources implement `EnvVarConvertible` (`to_env_vars() -> EnvVars`).
 - `kratos-login-webhook` (`kratos_login_webhook`) — Login webhook (new library, see ADR-0004)
 
 ### Peer
-- `tenant-service` (`tenant_service_peers`) — Share OpenFGA model ID across units
+- `tenant-service` (`tenant_service_peers`) — Signals a completed migration
 
 ## Actions
 

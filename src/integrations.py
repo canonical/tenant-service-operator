@@ -30,7 +30,6 @@ from charms.kratos.v0.kratos_registration_webhook import (
 from charms.kratos.v0.kratos_registration_webhook import (
     ProviderData as KratosRegistrationProviderData,
 )
-from charms.openfga_k8s.v1.openfga import OpenFGARequires
 from charms.tempo_coordinator_k8s.v0.tracing import TracingEndpointRequirer
 from charms.tenant_service.v0.tenant_service_info import (
     TenantServiceInfoProvider,
@@ -48,7 +47,6 @@ from constants import (
     KRATOS_REGISTRATION_WEBHOOK_INTEGRATION_NAME,
     OAUTH_GRANT_TYPES,
     OAUTH_SCOPES,
-    OPENFGA_MODEL_ID,
     PEER_INTEGRATION_NAME,
     PORT,
     POSTGRESQL_DSN_TEMPLATE,
@@ -325,94 +323,12 @@ class DatabaseConfig:
         )
 
 
-@dataclass(frozen=True)
-class OpenFGAModelData:
-    """The data source of the OpenFGA model."""
-
-    model_id: str = ""
-
-    def to_env_vars(self) -> EnvVars:
-        """Get OpenFGA model env vars."""
-        return {
-            "OPENFGA_AUTHORIZATION_MODEL_ID": self.model_id,
-        }
-
-    @classmethod
-    def load(cls, source: dict) -> "OpenFGAModelData":
-        """Load the OpenFGA model data from a source dict."""
-        return OpenFGAModelData(
-            model_id=source.get(OPENFGA_MODEL_ID, ""),
-        )
-
-
-@dataclass(frozen=True)
-class OpenFGAIntegrationData:
-    """The data source from the OpenFGA integration."""
-
-    url: str = ""
-    api_token: str = ""
-    store_id: str = ""
-
-    @property
-    def api_scheme(self) -> str:
-        """The OpenFGA API scheme."""
-        return urlparse(self.url).scheme
-
-    @property
-    def api_host(self) -> str:
-        """The OpenFGA API host."""
-        return urlparse(self.url).netloc
-
-    def to_env_vars(self) -> EnvVars:
-        """Get OpenFGA env vars."""
-        authz_enabled = bool(self.store_id and self.api_token and self.url)
-        return {
-            "OPENFGA_STORE_ID": self.store_id,
-            "OPENFGA_API_TOKEN": self.api_token,
-            "OPENFGA_API_SCHEME": self.api_scheme,
-            "OPENFGA_API_HOST": self.api_host,
-            "AUTHORIZATION_ENABLED": authz_enabled,
-        }
-
-
-class OpenFGAIntegration:
-    """Wraps the OpenFGA integration library."""
-
-    def __init__(self, integration_requirer: "OpenFGARequires") -> None:
-        self._openfga_requirer = integration_requirer
-
-    def is_store_ready(self) -> bool:
-        """Check if the OpenFGA store is ready."""
-        provider_data = self._openfga_requirer.get_store_info()
-        return provider_data is not None and provider_data.store_id is not None
-
-    @property
-    def openfga_integration_data(self) -> OpenFGAIntegrationData:
-        """The OpenFGA integration data."""
-        if not (provider_data := self._openfga_requirer.get_store_info()):
-            return OpenFGAIntegrationData()
-
-        if not provider_data.store_id or not provider_data.token:
-            return OpenFGAIntegrationData()
-
-        return OpenFGAIntegrationData(
-            url=provider_data.http_api_url,
-            api_token=provider_data.token,
-            store_id=provider_data.store_id,
-        )
-
-
 class PeerData:
     """Access peer relation app-level data.
 
-    The databag is version-keyed: each entry uses the current workload version string
-    (e.g. ``"1.0.0"``) as the key, and a JSON-encoded dict as the value.  The only
-    field currently stored per version is the OpenFGA authorization model ID::
-
-        { "1.0.0": '{"openfga_model_id": "<ulid>"}' }
-
-    Only app-level data is used; unit-level data is intentionally left empty.
-    The leader unit is the sole writer; all units read.
+    The leader writes the workload version that it migrated the database to, under
+    ``migration_completed``; the change makes the other units reconcile. Values are
+    JSON-encoded. Only app-level data is used, and the leader is the sole writer.
     """
 
     def __init__(self, model: "Model") -> None:
@@ -433,14 +349,6 @@ class PeerData:
             return
 
         peers.data[self._app][key] = json.dumps(value)
-
-    def pop(self, key: str) -> dict[str, Any]:
-        """Remove and return a value from the peer relation data."""
-        if not (peers := self._model.get_relation(PEER_INTEGRATION_NAME)):
-            return {}
-
-        data = peers.data[self._app].pop(key, None)
-        return json.loads(data) if data else {}
 
 
 @dataclass(frozen=True)

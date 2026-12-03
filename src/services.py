@@ -164,7 +164,7 @@ class PebbleService:
         DEFAULT_CONTAINER_ENV is the base; each successive source's
         ``to_env_vars()`` output is merged on top.  The intended order
         (lowest → highest) should be: tracing, database, secrets, charm
-        config, OpenFGA model, OpenFGA integration, OAuth, Kratos info.
+        config, OAuth, Kratos info.
 
         Args:
             *env_var_sources: Objects implementing EnvVarConvertible.

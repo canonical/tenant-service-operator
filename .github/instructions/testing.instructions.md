@@ -43,7 +43,7 @@ state = create_state(
     leader=False,
     relations=[database_relation, peer_relation],
     secrets=[api_token_secret],
-    config={"authorization_enabled": True},
+    config={"log_level": "debug"},
     can_connect=False,
 )
 ```
@@ -55,7 +55,6 @@ Supported kwargs: `leader`, `secrets`, `relations`, `containers`, `config`, `can
 Autouse fixtures in `conftest.py` (apply to every test automatically):
 
 - **`mocked_k8s_resource_patch`** — Mocks `KubernetesComputeResourcesPatch` using two fixtures: `mocked_resource_patch` (patches `ResourcePatcher`) + `mocked_k8s_resource_patch` (patches via `mocker.patch.multiple`).
-- **`mocked_openfga_integration`** — Mocks `OpenFGAIntegration.is_store_ready` to return `True`.
 - **`mocked_subprocess_run`** — Mocks `subprocess.run` to prevent real cert updates.
 - For `collect-unit-status` tests, use the `all_satisfied_conditions` fixture that mocks all condition functions to return satisfied values.
 

@@ -1,7 +1,6 @@
 # Copyright 2025 Canonical Ltd.
 # See LICENSE file for licensing details.
 
-import json
 from typing import Any
 from unittest.mock import MagicMock, PropertyMock, create_autospec
 
@@ -11,7 +10,7 @@ from ops.model import Container, Unit
 from pytest_mock import MockerFixture
 
 from charm import TenantServiceOperatorCharm
-from constants import OAUTH_INTEGRATION_NAME, OPENFGA_MODEL_ID, WORKLOAD_CONTAINER
+from constants import OAUTH_INTEGRATION_NAME, WORKLOAD_CONTAINER
 
 
 # ---------------------------------------------------------------------------
@@ -90,14 +89,6 @@ def mocked_k8s_resource_patch(mocker: MockerFixture, mocked_resource_patch: Magi
         _patch=lambda *a, **kw: True,
         is_ready=lambda *a, **kw: True,
     )
-
-
-# ---------------------------------------------------------------------------
-# OpenFGA autouse mock
-# ---------------------------------------------------------------------------
-@pytest.fixture(autouse=True)
-def mocked_openfga_integration(mocker: MockerFixture) -> MagicMock:
-    return mocker.patch("charm.OpenFGAIntegration.is_store_ready", return_value=True)
 
 
 # ---------------------------------------------------------------------------
@@ -203,45 +194,10 @@ def database_relation(database_relation_data: dict) -> testing.Relation:
 
 
 @pytest.fixture
-def openfga_secret() -> testing.Secret:
-    return testing.Secret(
-        tracked_content={"token": "token"},
-        owner=None,
-    )
-
-
-@pytest.fixture
-def openfga_relation_data(openfga_secret: testing.Secret) -> dict:
-    return {
-        "token_secret_id": openfga_secret.id,
-        "store_id": "some-store-id",
-        "grpc_api_url": "http://openfga:8081",
-        "http_api_url": "http://openfga:8080",
-    }
-
-
-@pytest.fixture
-def openfga_relation(openfga_relation_data: dict) -> testing.Relation:
-    return testing.Relation(
-        endpoint="openfga",
-        interface="openfga",
-        remote_app_name="openfga",
-        remote_app_data=openfga_relation_data,
-    )
-
-
-@pytest.fixture
-def peer_relation(
-    mocked_workload_service_version: MagicMock, openfga_model_id: str
-) -> testing.PeerRelation:
+def peer_relation() -> testing.PeerRelation:
     return testing.PeerRelation(
         endpoint="tenant-service",
         interface="tenant_service_peers",
-        local_app_data={
-            mocked_workload_service_version.return_value: json.dumps({
-                OPENFGA_MODEL_ID: openfga_model_id
-            })
-        },
     )
 
 
@@ -307,11 +263,6 @@ def api_token_secret(api_token: str) -> testing.Secret:
     )
 
 
-@pytest.fixture
-def openfga_model_id() -> str:
-    return "01HT27W9Y00000000000000000"
-
-
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
@@ -354,18 +305,8 @@ def mocked_migration_is_ready(mocker: MockerFixture) -> MagicMock:
 
 
 @pytest.fixture
-def mocked_openfga_integration_exists(mocker: MockerFixture) -> MagicMock:
-    return mocker.patch("charm.openfga_integration_exists", return_value=True)
-
-
-@pytest.fixture
 def mocked_kratos_info_integration_exists(mocker: MockerFixture) -> MagicMock:
     return mocker.patch("charm.kratos_info_integration_exists", return_value=True)
-
-
-@pytest.fixture
-def mocked_peer_integration_exists(mocker: MockerFixture) -> MagicMock:
-    return mocker.patch("charm.peer_integration_exists", return_value=True)
 
 
 @pytest.fixture
@@ -377,9 +318,7 @@ def all_satisfied_conditions(
     mocked_database_integration_exists: MagicMock,
     mocked_database_resource_is_created: MagicMock,
     mocked_migration_is_ready: MagicMock,
-    mocked_openfga_integration_exists: MagicMock,
     mocked_kratos_info_integration_exists: MagicMock,
-    mocked_peer_integration_exists: MagicMock,
 ) -> None:
     pass
 
