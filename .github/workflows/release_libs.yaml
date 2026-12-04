@@ -11,7 +11,7 @@ on:
 jobs:
   release-lib:
     name: Release any bumped library
-    uses: canonical/identity-team/.github/workflows/charm-libs-release.yaml@b44e36aba3614097100187e9a7dd680caeafd5dd # v1.21.0
+    uses: canonical/identity-team/.github/workflows/charm-libs-release.yaml@740d2652da0eb646fa9091d9ca4801a159598a77 # v1.22.0
     secrets:
       CHARMCRAFT_CREDENTIALS: ${{ secrets.CHARMCRAFT_CREDENTIALS }}
       PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
