@@ -15,7 +15,6 @@ from unit.conftest import create_state
 
 from constants import (
     KRATOS_INFO_INTEGRATION_NAME,
-    OPENFGA_INTEGRATION_NAME,
     WORKLOAD_CONTAINER,
 )
 from exceptions import MigrationCheckError, MigrationError
@@ -47,8 +46,6 @@ class TestAuthn:
         self,
         context: testing.Context,
         database_relation: testing.Relation,
-        openfga_relation: testing.Relation,
-        openfga_secret: testing.Secret,
         peer_relation: testing.PeerRelation,
         kratos_info_relation: testing.Relation,
         api_token_secret: testing.Secret,
@@ -70,12 +67,11 @@ class TestAuthn:
             relations=[
                 oauth_relation,
                 database_relation,
-                openfga_relation,
                 peer_relation,
                 kratos_info_relation,
             ],
             config=config,
-            secrets=[client_secret, api_token_secret, openfga_secret],
+            secrets=[client_secret, api_token_secret],
         )
 
         state_out = context.run(
@@ -100,8 +96,6 @@ class TestAuthn:
         self,
         context: testing.Context,
         database_relation: testing.Relation,
-        openfga_relation: testing.Relation,
-        openfga_secret: testing.Secret,
         peer_relation: testing.PeerRelation,
         kratos_info_relation: testing.Relation,
         api_token_secret: testing.Secret,
@@ -116,12 +110,11 @@ class TestAuthn:
         state = create_state(
             relations=[
                 database_relation,
-                openfga_relation,
                 peer_relation,
                 kratos_info_relation,
             ],
             config=config,
-            secrets=[api_token_secret, openfga_secret],
+            secrets=[api_token_secret],
         )
 
         state_out = context.run(
@@ -146,8 +139,6 @@ class TestTenantServiceInfo:
         self,
         context: testing.Context,
         database_relation: testing.Relation,
-        openfga_relation: testing.Relation,
-        openfga_secret: testing.Secret,
         peer_relation: testing.PeerRelation,
         kratos_info_relation: testing.Relation,
         api_token_secret: testing.Secret,
@@ -165,13 +156,12 @@ class TestTenantServiceInfo:
             relations=[
                 oauth_relation,
                 database_relation,
-                openfga_relation,
                 peer_relation,
                 kratos_info_relation,
                 info,
             ],
             config={"authn_allowed_scope": scope},
-            secrets=[client_secret, api_token_secret, openfga_secret],
+            secrets=[client_secret, api_token_secret],
         )
 
         state_out = context.run(
@@ -219,8 +209,6 @@ class TestIngressReadyEvent:
         context: testing.Context,
         internal_route_integration: testing.Relation,
         database_relation: testing.Relation,
-        openfga_relation: testing.Relation,
-        openfga_secret: testing.Secret,
         peer_relation: testing.PeerRelation,
         kratos_info_relation: testing.Relation,
         api_token_secret: testing.Secret,
@@ -229,11 +217,10 @@ class TestIngressReadyEvent:
             relations=[
                 internal_route_integration,
                 database_relation,
-                openfga_relation,
                 peer_relation,
                 kratos_info_relation,
             ],
-            secrets=[api_token_secret, openfga_secret],
+            secrets=[api_token_secret],
         )
 
         state_out = context.run(context.on.relation_joined(internal_route_integration), state)
@@ -247,8 +234,6 @@ class TestIngressRevokedEvent:
         context: testing.Context,
         internal_route_integration: testing.Relation,
         database_relation: testing.Relation,
-        openfga_relation: testing.Relation,
-        openfga_secret: testing.Secret,
         peer_relation: testing.PeerRelation,
         kratos_info_relation: testing.Relation,
         api_token_secret: testing.Secret,
@@ -257,11 +242,10 @@ class TestIngressRevokedEvent:
             relations=[
                 internal_route_integration,
                 database_relation,
-                openfga_relation,
                 peer_relation,
                 kratos_info_relation,
             ],
-            secrets=[api_token_secret, openfga_secret],
+            secrets=[api_token_secret],
         )
 
         state_out = context.run(context.on.relation_broken(internal_route_integration), state)
@@ -288,23 +272,19 @@ class TestHolisticHandler:
         context: testing.Context,
         internal_route_integration: testing.Relation,
         database_relation: testing.Relation,
-        openfga_relation: testing.Relation,
-        openfga_secret: testing.Secret,
         peer_relation: testing.PeerRelation,
         kratos_info_relation: testing.Relation,
         api_token_secret: testing.Secret,
         api_token: str,
-        openfga_model_id: str,
     ) -> None:
         state = create_state(
             relations=[
                 internal_route_integration,
                 database_relation,
-                openfga_relation,
                 peer_relation,
                 kratos_info_relation,
             ],
-            secrets=[api_token_secret, openfga_secret],
+            secrets=[api_token_secret],
         )
 
         state_out = context.run(context.on.config_changed(), state)
@@ -317,19 +297,13 @@ class TestHolisticHandler:
         assert env["INVITATION_LIFETIME"] == "24h"
         assert env["GRPC_PORT"] == str(50051)
         assert env["PORT"] == str(8080)
-        assert env["AUTHORIZATION_ENABLED"] is True
         assert env["DSN"].startswith("postgres://")
-        assert env["OPENFGA_API_HOST"] == "openfga:8080"
-        assert env["OPENFGA_API_SCHEME"] == "http"
-        assert env["OPENFGA_API_TOKEN"] == openfga_secret.tracked_content["token"]
-        assert env["OPENFGA_STORE_ID"] == "some-store-id"
+        assert "AUTHORIZATION_ENABLED" not in env
 
     def test_migration_needed_not_leader(
         self,
         context: testing.Context,
         database_relation: testing.Relation,
-        openfga_relation: testing.Relation,
-        openfga_secret: testing.Secret,
         peer_relation: testing.PeerRelation,
         kratos_info_relation: testing.Relation,
         api_token_secret: testing.Secret,
@@ -341,11 +315,10 @@ class TestHolisticHandler:
             leader=False,
             relations=[
                 database_relation,
-                openfga_relation,
                 peer_relation,
                 kratos_info_relation,
             ],
-            secrets=[api_token_secret, openfga_secret],
+            secrets=[api_token_secret],
         )
 
         context.run(context.on.config_changed(), state)
@@ -356,8 +329,6 @@ class TestHolisticHandler:
         self,
         context: testing.Context,
         database_relation: testing.Relation,
-        openfga_relation: testing.Relation,
-        openfga_secret: testing.Secret,
         peer_relation: testing.PeerRelation,
         kratos_info_relation: testing.Relation,
         api_token_secret: testing.Secret,
@@ -368,11 +339,10 @@ class TestHolisticHandler:
         state = create_state(
             relations=[
                 database_relation,
-                openfga_relation,
                 peer_relation,
                 kratos_info_relation,
             ],
-            secrets=[api_token_secret, openfga_secret],
+            secrets=[api_token_secret],
         )
 
         context.run(context.on.config_changed(), state)
@@ -383,8 +353,6 @@ class TestHolisticHandler:
         self,
         context: testing.Context,
         database_relation: testing.Relation,
-        openfga_relation: testing.Relation,
-        openfga_secret: testing.Secret,
         peer_relation: testing.PeerRelation,
         kratos_info_relation: testing.Relation,
         api_token_secret: testing.Secret,
@@ -396,11 +364,10 @@ class TestHolisticHandler:
         state = create_state(
             relations=[
                 database_relation,
-                openfga_relation,
                 peer_relation,
                 kratos_info_relation,
             ],
-            secrets=[api_token_secret, openfga_secret],
+            secrets=[api_token_secret],
         )
 
         context.run(context.on.config_changed(), state)
@@ -585,62 +552,6 @@ class TestCollectStatusEvent:
         assert isinstance(state_out.unit_status, status)
         assert state_out.unit_status.message == message
 
-    def test_openfga_missing_when_authorization_enabled(
-        self,
-        context: testing.Context,
-        all_satisfied_conditions: MagicMock,
-    ) -> None:
-        """Test that OpenFGA missing blocks when authorization_enabled=true."""
-        state = create_state(config={"authorization_enabled": True})
-
-        with patch("charm.openfga_integration_exists", return_value=False):
-            state_out = context.run(context.on.collect_unit_status(), state)
-
-        assert isinstance(state_out.unit_status, testing.BlockedStatus)
-        assert state_out.unit_status.message == f"Missing integration {OPENFGA_INTEGRATION_NAME}"
-
-    def test_openfga_missing_when_authorization_disabled(
-        self,
-        context: testing.Context,
-        all_satisfied_conditions: MagicMock,
-    ) -> None:
-        """Test that OpenFGA missing does NOT block when authorization_enabled=false."""
-        state = create_state(config={"authorization_enabled": False})
-
-        with patch("charm.openfga_integration_exists", return_value=False):
-            state_out = context.run(context.on.collect_unit_status(), state)
-
-        assert state_out.unit_status == testing.ActiveStatus()
-
-    def test_openfga_store_not_ready_when_authorization_enabled(
-        self,
-        context: testing.Context,
-        all_satisfied_conditions: MagicMock,
-        mocked_openfga_integration: MagicMock,
-    ) -> None:
-        """Test that OpenFGA store not ready blocks when authorization_enabled=true."""
-        mocked_openfga_integration.return_value = False
-        state = create_state(config={"authorization_enabled": True})
-
-        state_out = context.run(context.on.collect_unit_status(), state)
-
-        assert isinstance(state_out.unit_status, testing.WaitingStatus)
-        assert state_out.unit_status.message == "Waiting for openfga store to be created"
-
-    def test_openfga_store_not_ready_when_authorization_disabled(
-        self,
-        context: testing.Context,
-        all_satisfied_conditions: MagicMock,
-        mocked_openfga_integration: MagicMock,
-    ) -> None:
-        """Test that OpenFGA store not ready does NOT block when authorization_enabled=false."""
-        mocked_openfga_integration.return_value = False
-        state = create_state(config={"authorization_enabled": False})
-
-        state_out = context.run(context.on.collect_unit_status(), state)
-
-        assert state_out.unit_status == testing.ActiveStatus()
-
 
 class TestDatabaseEvents:
     def test_on_database_created(
@@ -679,50 +590,6 @@ class TestDatabaseEvents:
 
         # Should not raise
         context.run(context.on.relation_broken(database_relation), state)
-
-
-class TestOpenFGAEvents:
-    def test_on_openfga_store_created(
-        self,
-        context: testing.Context,
-        mocked_charm_holistic_handler: MagicMock,
-        openfga_relation: testing.Relation,
-    ) -> None:
-        state = create_state(relations=[openfga_relation])
-
-        context.run(context.on.relation_changed(openfga_relation), state)
-
-        mocked_charm_holistic_handler.assert_called_once()
-
-    def test_on_openfga_store_removed(
-        self,
-        context: testing.Context,
-        mocked_charm_holistic_handler: MagicMock,
-        openfga_relation: testing.Relation,
-    ) -> None:
-        state = create_state(relations=[openfga_relation])
-
-        context.run(context.on.relation_departed(openfga_relation), state)
-
-        mocked_charm_holistic_handler.assert_called_once()
-
-    def test_on_openfga_store_removed_leader(
-        self,
-        context: testing.Context,
-        mocked_charm_holistic_handler: MagicMock,
-        openfga_relation: testing.Relation,
-        peer_relation: testing.PeerRelation,
-        mocked_workload_service_version: MagicMock,
-    ) -> None:
-        version = mocked_workload_service_version.return_value
-
-        state = create_state(relations=[openfga_relation, peer_relation])
-
-        state_out = context.run(context.on.relation_departed(openfga_relation), state)
-
-        mocked_charm_holistic_handler.assert_called_once()
-        peer_rel_out = state_out.get_relation(peer_relation.id)
-        assert version not in peer_rel_out.local_app_data
 
 
 class TestGetAccessTokenAction:
@@ -771,8 +638,6 @@ class TestCertificateEvents:
         context: testing.Context,
         certificate_transfer_relation: testing.Relation,
         database_relation: testing.Relation,
-        openfga_relation: testing.Relation,
-        openfga_secret: testing.Secret,
         peer_relation: testing.PeerRelation,
         kratos_info_relation: testing.Relation,
         api_token_secret: testing.Secret,
@@ -790,11 +655,10 @@ class TestCertificateEvents:
             relations=[
                 certificate_transfer_relation,
                 database_relation,
-                openfga_relation,
                 peer_relation,
                 kratos_info_relation,
             ],
-            secrets=[api_token_secret, openfga_secret],
+            secrets=[api_token_secret],
         )
 
         context.run(context.on.relation_changed(certificate_transfer_relation), state)
@@ -852,8 +716,6 @@ class TestTLSFailure:
         self,
         context: testing.Context,
         database_relation: testing.Relation,
-        openfga_relation: testing.Relation,
-        openfga_secret: testing.Secret,
         peer_relation: testing.PeerRelation,
         kratos_info_relation: testing.Relation,
         api_token_secret: testing.Secret,
@@ -875,11 +737,10 @@ class TestTLSFailure:
         state = create_state(
             relations=[
                 database_relation,
-                openfga_relation,
                 peer_relation,
                 kratos_info_relation,
             ],
-            secrets=[api_token_secret, openfga_secret],
+            secrets=[api_token_secret],
         )
 
         state_out = context.run(context.on.config_changed(), state)
@@ -900,15 +761,13 @@ class TestCABundle:
     def state(
         self,
         database_relation: testing.Relation,
-        openfga_relation: testing.Relation,
-        openfga_secret: testing.Secret,
         peer_relation: testing.PeerRelation,
         kratos_info_relation: testing.Relation,
         api_token_secret: testing.Secret,
     ) -> testing.State:
         return create_state(
-            relations=[database_relation, openfga_relation, peer_relation, kratos_info_relation],
-            secrets=[api_token_secret, openfga_secret],
+            relations=[database_relation, peer_relation, kratos_info_relation],
+            secrets=[api_token_secret],
         )
 
     @pytest.mark.parametrize(

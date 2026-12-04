@@ -9,7 +9,7 @@
 This document specifies the design of the **tenant-service** Juju charm, which deploys and
 manages the [Tenant Service](https://github.com/canonical/tenant-service) on Kubernetes. The
 Tenant Service is the multi-tenancy orchestrator for the Canonical Identity Platform, providing
-authorization-aware tenant management, user invitation flows, and Hydra/Kratos webhook endpoints
+tenant management, user invitation flows, and Hydra/Kratos webhook endpoints
 for tenant-aware login and token enrichment.
 
 ## 2. Workload Summary
@@ -28,7 +28,6 @@ The Tenant Service is a Go application exposing:
 | `tenant-service serve` | Start the HTTP + gRPC server | Yes — Pebble service command |
 | `tenant-service migrate up --dsn <dsn>` | Run DB migrations | Yes — leader unit on DB ready |
 | `tenant-service migrate check --dsn <dsn>` | Check migration status | Yes — readiness gate |
-| `tenant-service create-fga-model` | Create OpenFGA authorization model | Yes — leader unit on OpenFGA ready |
 | `tenant-service version` | Print version | Yes — set workload version |
 | `tenant-service token` | Generate JWT access token | Yes — `get-access-token` action |
 
@@ -39,10 +38,6 @@ See `internal/config/specs.go` in the tenant-service repo for the full list.
 
 **From database integration:**
 - `DSN` — PostgreSQL connection string
-
-**From OpenFGA integration:**
-- `AUTHORIZATION_ENABLED`, `OPENFGA_API_SCHEME`, `OPENFGA_API_HOST`, `OPENFGA_API_TOKEN`,
-  `OPENFGA_STORE_ID`, `OPENFGA_AUTHORIZATION_MODEL_ID`
 
 **From tracing integration:**
 - `TRACING_ENABLED`, `OTEL_HTTP_ENDPOINT`, `OTEL_GRPC_ENDPOINT`
@@ -71,7 +66,7 @@ src/
 ├── services.py       # WorkloadService + PebbleService
 ├── configs.py        # CharmConfig — validates charm config options
 ├── integrations.py   # Relation wrappers: DatabaseConfig, TracingData,
-│                     # OpenFGAIntegration, KratosInfoIntegration,
+│                     # KratosInfoIntegration,
 │                     # KratosRegistrationWebhookIntegration,
 │                     # HydraTokenHookIntegration, OAuthIntegration,
 │                     # InternalIngressData, TLSCertificates, PeerData
@@ -97,8 +92,7 @@ Sources                          Orchestration              Sinks
 CharmConfig (configs.py)    ──→                        ──→ Pebble Layer (env vars)
 DatabaseConfig              ──→                        ──→
 TracingData                 ──→  charm.py               ──→
-OpenFGAIntegration          ──→  _holistic_handler()   ──→
-KratosInfoIntegration       ──→                        ──→
+KratosInfoIntegration       ──→  _holistic_handler()   ──→
 OAuthIntegration            ──→                        ──→
 Secrets                     ──→                        ──→ Relation Databags
                                                            (kratos-registration-webhook,
@@ -118,7 +112,6 @@ Secrets                     ──→                        ──→ Relation 
 
 | Relation Name | Interface | Direction | Library | Purpose |
 |---------------|-----------|-----------|---------|---------|
-| `openfga` | `openfga` | requires | `charms.openfga_k8s.v1.openfga` | Authorization model & tuple storage |
 | `oauth` | `oauth` | requires | `charms.hydra.v0.oauth` | Receive OAuth2/OIDC provider info and client credentials |
 | `logging` | `loki_push_api` | requires | `charms.loki_k8s.v1.loki_push_api` | Forward logs to Loki |
 | `tracing` | `tracing` | requires | `charms.tempo_coordinator_k8s.v0.tracing` | Send traces to Tempo |
@@ -138,7 +131,7 @@ Secrets                     ──→                        ──→ Relation 
 
 | Relation Name | Interface | Purpose |
 |---------------|-----------|---------|
-| `tenant-service` | `tenant_service_peers` | Share OpenFGA model ID across units |
+| `tenant-service` | `tenant_service_peers` | Signals a completed migration (`migration_completed`) |
 
 ### 4.5 Relation Summary Diagram
 
@@ -150,11 +143,10 @@ Secrets                     ──→                        ──→ Relation 
         requires            │            provides
         ────────            │            ────────
   pg-database ◄─────────────┤──────────► metrics-endpoint
-  openfga ◄─────────────────┤──────────► grafana-dashboard
-  kratos-info ◄─────────────┤──────────► tenant-service-info
-  oauth ◄───────────────────┤──────────► kratos-registration-webhook
-  logging ◄─────────────────┤──────────► kratos-login-webhook (NEW)
-  tracing ◄─────────────────┤
+  kratos-info ◄─────────────┤──────────► grafana-dashboard
+  oauth ◄───────────────────┤──────────► tenant-service-info
+  logging ◄─────────────────┤──────────► kratos-registration-webhook
+  tracing ◄─────────────────┤──────────► kratos-login-webhook (NEW)
   internal-route ◄──────────┤
   receive-ca-cert ◄─────────┤
                             │
@@ -173,7 +165,6 @@ Secrets                     ──→                        ──→ Relation 
 | `log_level` | string | `"info"` | Log level (`info`, `debug`, `warning`, `error`, `critical`) |
 | `cpu` | string | unset | K8s CPU resource limit |
 | `memory` | string | unset | K8s memory resource limit |
-| `authorization_enabled` | boolean | `true` | Enable OpenFGA authorization checks |
 | `authn_allowed_subjects` | string | `""` | Comma-separated allowed JWT subject IDs |
 | `authn_allowed_scope` | string | `""` | Required OAuth2 scope (one scope, not a list); published in `tenant-service-info` for the charms that call the service |
 | `authn_issuer` | string | `""` | JWT issuer URL (mutually exclusive with `oauth` relation) |
@@ -208,9 +199,8 @@ Actions that modify data run on the leader unit via the `tenant-service` CLI.
 | Action | Description | Parameters |
 |--------|-------------|------------|
 | `list-tenant-users` | List all users in a tenant | `tenant-id` (required) |
-| `invite-user` | Send an invitation email to join a tenant | `tenant-id` (required), `email` (required), `role` (required) |
-| `provision-user` | Directly add a user to a tenant (no invitation) | `tenant-id` (required), `email` (required), `role` (required) |
-| `update-user-role` | Update a user's role within a tenant | `tenant-id` (required), `user-id` (required), `role` (required) |
+| `invite-user` | Send an invitation email to join a tenant | `tenant-id` (required), `email` (required) |
+| `provision-user` | Directly add a user to a tenant (no invitation) | `tenant-id` (required), `email` (required) |
 
 ## 7. Secrets
 
@@ -241,8 +231,7 @@ Executed in order; each returns `bool`. Short-circuit on failure:
 4. `_ensure_tenant_service_info` — Publish HTTP/gRPC URLs and the required scope (`authn_allowed_scope`) via `tenant-service-info` relation
 5. `_ensure_internal_ingress` — Submit Traefik route config
 6. `_ensure_database_migration` — Run `tenant-service migrate up` (leader only)
-7. `_ensure_openfga_model` — Run `tenant-service create-fga-model` (leader only)
-8. `_ensure_tls` — Sync CA certificates to workload container
+7. `_ensure_tls` — Sync CA certificates to workload container
 
 ### Final Step
 
@@ -259,8 +248,6 @@ Status is reported via `_on_collect_status` (Juju `collect-unit-status` hook):
 | Workload failing (check failures > 0) | `BlockedStatus("Failed to start the service...")` |
 | Missing `pg-database` | `BlockedStatus("Missing integration pg-database")` |
 | Database not created | `WaitingStatus("Waiting for database creation")` |
-| Missing `openfga` (if authorization_enabled) | `BlockedStatus("Missing integration openfga")` |
-| OpenFGA store not ready | `WaitingStatus("Waiting for openfga store...")` |
 | Missing `kratos-info` | `BlockedStatus("Missing integration kratos-info")` |
 | Migration pending (leader) | `WaitingStatus("Waiting for database migration")` |
 | Migration pending (non-leader) | `WaitingStatus("Waiting for leader unit to run the migration")` |
@@ -297,8 +284,6 @@ Environment variables are composed from multiple `EnvVarConvertible` sources:
 - `DatabaseConfig`
 - `Secrets`
 - `CharmConfig`
-- `OpenFGAModelData`
-- `OpenFGAIntegrationData`
 - `OAuthProviderData`
 - `KratosInfoData` (new — provides `KRATOS_ADMIN_URL`)
 
@@ -320,7 +305,6 @@ through Traefik ingress. gRPC access is available via direct pod/service IP.
 ```
 juju deploy tenant-service --trust
 juju deploy postgresql-k8s --channel 14/stable --trust
-juju deploy openfga-k8s --channel latest/edge --trust
 juju deploy kratos --channel latest/edge --trust
 juju deploy hydra --channel latest/edge --trust
 juju deploy traefik-k8s --channel latest/stable --trust
@@ -328,7 +312,6 @@ juju deploy self-signed-certificates --channel latest/stable --trust
 
 # Required
 juju integrate tenant-service:pg-database postgresql-k8s
-juju integrate tenant-service:openfga openfga-k8s
 
 # Kratos (admin URL + webhooks)
 juju integrate tenant-service:kratos-info kratos:kratos-info
@@ -358,10 +341,10 @@ juju integrate tenant-service:receive-ca-cert self-signed-certificates
 - [ ] `src/charm.py` — Orchestrator with holistic handler
 - [ ] `src/services.py` — WorkloadService + PebbleService
 - [ ] `src/configs.py` — CharmConfig with validation
-- [ ] `src/integrations.py` — DatabaseConfig, TracingData, OpenFGAIntegration, PeerData,
+- [ ] `src/integrations.py` — DatabaseConfig, TracingData, PeerData,
       TLSCertificates, InternalIngressData, OAuthIntegration
 - [ ] `src/constants.py`, `src/env_vars.py`, `src/exceptions.py`, `src/secret.py`
-- [ ] `src/cli.py` — CommandLine wrapper (version, migrate, create-fga-model)
+- [ ] `src/cli.py` — CommandLine wrapper (version, migrate)
 - [ ] `src/utils.py` — Conditions and helpers
 - [ ] `templates/internal-route.json.j2`
 - [ ] Unit tests (`tests/unit/`)

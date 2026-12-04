@@ -62,7 +62,6 @@ def test_build_and_deploy(juju: jubilant.Juju, local_charm: Path) -> None:
         str(local_charm),
         app=APP_NAME,
         resources={"oci-image": APP_IMAGE},
-        config={"authorization_enabled": "false"},
         trust=True,
     )
 

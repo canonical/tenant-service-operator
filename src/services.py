@@ -22,7 +22,6 @@ from constants import (
 )
 from env_vars import DEFAULT_CONTAINER_ENV, EnvVarConvertible
 from exceptions import PebbleError
-from integrations import OpenFGAIntegrationData
 
 logger = logging.getLogger(__name__)
 
@@ -102,22 +101,6 @@ class WorkloadService:
         self._unit.open_port(protocol="tcp", port=PORT)
         self._unit.open_port(protocol="tcp", port=GRPC_PORT)
 
-    def create_openfga_model(self, openfga_data: OpenFGAIntegrationData) -> str:
-        """Create an OpenFGA authorization model.
-
-        Args:
-            openfga_data: The OpenFGA integration data.
-
-        Returns:
-            The model ID, or an empty string if creation failed.
-        """
-        model_id = self._cli.create_openfga_model(
-            openfga_data.url,
-            openfga_data.api_token,
-            openfga_data.store_id,
-        )
-        return model_id or ""
-
     def update_ca_certs(self) -> bool:
         """Update the CA certificates in the workload container.
 
@@ -181,7 +164,7 @@ class PebbleService:
         DEFAULT_CONTAINER_ENV is the base; each successive source's
         ``to_env_vars()`` output is merged on top.  The intended order
         (lowest → highest) should be: tracing, database, secrets, charm
-        config, OpenFGA model, OpenFGA integration, OAuth, Kratos info.
+        config, OAuth, Kratos info.
 
         Args:
             *env_var_sources: Objects implementing EnvVarConvertible.

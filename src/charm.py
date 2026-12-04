@@ -30,10 +30,6 @@ from charms.observability_libs.v0.kubernetes_compute_resources_patch import (
     ResourceRequirements,
     adjust_resource_requirements,
 )
-from charms.openfga_k8s.v1.openfga import (
-    OpenFGARequires,
-    OpenFGAStoreRemovedEvent,
-)
 from charms.prometheus_k8s.v0.prometheus_scrape import MetricsEndpointProvider
 from charms.tempo_coordinator_k8s.v0.tracing import TracingEndpointRequirer
 from charms.tenant_service.v0.tenant_service_info import TenantServiceInfoProvider
@@ -57,9 +53,6 @@ from constants import (
     LOGGING_INTEGRATION_NAME,
     MIGRATION_COMPLETED,
     OAUTH_INTEGRATION_NAME,
-    OPENFGA_INTEGRATION_NAME,
-    OPENFGA_MODEL_ID,
-    OPENFGA_STORE_NAME,
     PEBBLE_READY_CHECK_NAME,
     PEER_INTEGRATION_NAME,
     PORT,
@@ -69,7 +62,6 @@ from constants import (
 )
 from exceptions import (
     CharmError,
-    CreateFgaModelError,
     MigrationCheckError,
     MigrationError,
     PebbleError,
@@ -82,8 +74,6 @@ from integrations import (
     KratosLoginWebhookIntegration,
     KratosRegistrationWebhookIntegration,
     OAuthIntegration,
-    OpenFGAIntegration,
-    OpenFGAModelData,
     PeerData,
     TenantServiceInfoIntegration,
     TLSCertificates,
@@ -99,8 +89,6 @@ from utils import (
     database_resource_is_created,
     kratos_info_integration_exists,
     migration_is_ready,
-    openfga_integration_exists,
-    peer_integration_exists,
 )
 
 logger = logging.getLogger(__name__)
@@ -140,11 +128,6 @@ class TenantServiceOperatorCharm(ops.CharmBase):
         self.tenant_service_info_integration = TenantServiceInfoIntegration(
             self.tenant_service_info_provider
         )
-
-        self.openfga_requirer = OpenFGARequires(
-            self, store_name=OPENFGA_STORE_NAME, relation_name=OPENFGA_INTEGRATION_NAME
-        )
-        self.openfga_integration = OpenFGAIntegration(self.openfga_requirer)
 
         self.database_requirer = DatabaseRequires(
             self,
@@ -214,7 +197,6 @@ class TenantServiceOperatorCharm(ops.CharmBase):
         self.framework.observe(self.on.list_tenant_users_action, self._on_list_tenant_users_action)
         self.framework.observe(self.on.invite_user_action, self._on_invite_user_action)
         self.framework.observe(self.on.provision_user_action, self._on_provision_user_action)
-        self.framework.observe(self.on.update_user_role_action, self._on_update_user_role_action)
 
         # Hydra token hook relation
         self.framework.observe(self.hydra_token_hook.on.ready, self._on_holistic_handler)
@@ -313,16 +295,6 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             self._on_internal_route_changed,
         )
 
-        # OpenFGA
-        self.framework.observe(
-            self.openfga_requirer.on.openfga_store_created,
-            self._on_holistic_handler,
-        )
-        self.framework.observe(
-            self.openfga_requirer.on.openfga_store_removed,
-            self._on_openfga_store_removed,
-        )
-
     @cached_property
     def _cached_internal_ingress(self) -> InternalIngressData:
         """Internal ingress data, computed once per charm instance."""
@@ -349,8 +321,6 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             self._cached_database_config,
             self._secrets,
             self._config,
-            OpenFGAModelData.load(self.peer_data[self._workload_service.version]),
-            self.openfga_integration.openfga_integration_data,
             oauth_provider_data,
             KratosInfoData.load(self.model, KRATOS_INFO_INTEGRATION_NAME),
         )
@@ -485,34 +455,6 @@ class TenantServiceOperatorCharm(ops.CharmBase):
         self.peer_data[MIGRATION_COMPLETED] = self._workload_service.version
         return True
 
-    def _ensure_openfga_model(self) -> bool:
-        """Ensure the OpenFGA authorization model is created."""
-        if not self._config._config.get("authorization_enabled", True):
-            return True
-
-        if not self.openfga_integration.is_store_ready():
-            return False
-
-        if not peer_integration_exists(self):
-            return False
-
-        if self.peer_data[self._workload_service.version].get(OPENFGA_MODEL_ID):
-            return True
-
-        if not self.unit.is_leader():
-            return False
-
-        try:
-            openfga_model_id = self._workload_service.create_openfga_model(
-                self.openfga_integration.openfga_integration_data
-            )
-        except CreateFgaModelError:
-            logger.exception("Failed to create OpenFGA model")
-            return False
-
-        self.peer_data[self._workload_service.version] = {OPENFGA_MODEL_ID: openfga_model_id}
-        return True
-
     def _ensure_tls(self) -> bool:
         """Ensure TLS certificates are updated on both the charm and workload."""
         LOCAL_CHARM_CERTIFICATES_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -581,7 +523,6 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             self._ensure_tenant_service_info,
             self._ensure_internal_ingress,
             self._ensure_database_migration,
-            self._ensure_openfga_model,
             self._ensure_tls,
         ]:
             try:
@@ -650,13 +591,6 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             except ops.pebble.Error:
                 logger.warning("Failed to stop workload service after database relation broken")
 
-    def _on_openfga_store_removed(self, event: OpenFGAStoreRemovedEvent) -> None:
-        """Handle the openfga-store-removed event."""
-        if self.unit.is_leader():
-            self.peer_data.pop(key=self._workload_service.version)
-
-        self._on_holistic_handler(event)
-
     def _on_resource_patch_failed(self, event: K8sResourcePatchFailedEvent) -> None:
         """Handle the resource-patch-failed event."""
         logger.error("Resource patching failed: %s", event.message)
@@ -705,20 +639,6 @@ class TenantServiceOperatorCharm(ops.CharmBase):
         if not database_resource_is_created(self):
             event.add_status(ops.WaitingStatus("Waiting for database creation"))
 
-        if self._config._config.get("authorization_enabled", True):
-            if not openfga_integration_exists(self):
-                event.add_status(
-                    ops.BlockedStatus(f"Missing integration {OPENFGA_INTEGRATION_NAME}")
-                )
-
-            if not self.openfga_integration.is_store_ready():
-                event.add_status(ops.WaitingStatus("Waiting for openfga store to be created"))
-
-            if not peer_integration_exists(self):
-                event.add_status(
-                    ops.WaitingStatus(f"Waiting for peer integration {PEER_INTEGRATION_NAME}")
-                )
-
         if not kratos_info_integration_exists(self):
             event.add_status(
                 ops.BlockedStatus(f"Missing integration {KRATOS_INFO_INTEGRATION_NAME}")
@@ -732,7 +652,7 @@ class TenantServiceOperatorCharm(ops.CharmBase):
         Returns:
             An access token if OAuth is configured and the exchange succeeds,
             otherwise None.  Callers that pass None to the CLI proceed without
-            authentication (suitable when authorization_enabled=False).
+            authentication.
         """
         provider_info = self.oauth_requirer.get_provider_info()
         if not provider_info or not provider_info.client_id or not provider_info.client_secret:
@@ -892,7 +812,6 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             result = self._cli.invite_user(
                 tenant_id=event.params["tenant-id"],
                 email=event.params["email"],
-                role=event.params["role"],
                 token=self._get_management_token(),
             )
             event.set_results({"output": result})
@@ -909,29 +828,11 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             result = self._cli.provision_user(
                 tenant_id=event.params["tenant-id"],
                 email=event.params["email"],
-                role=event.params["role"],
                 token=self._get_management_token(),
             )
             event.set_results({"output": result})
         except Exception as e:
             event.fail(f"Failed to provision user: {e}")
-
-    def _on_update_user_role_action(self, event: ops.ActionEvent) -> None:
-        """Handle the update-user-role action."""
-        if not container_connectivity(self):
-            event.fail("Workload container is not ready")
-            return
-
-        try:
-            result = self._cli.update_user_role(
-                tenant_id=event.params["tenant-id"],
-                user_id=event.params["user-id"],
-                role=event.params["role"],
-                token=self._get_management_token(),
-            )
-            event.set_results({"output": result})
-        except Exception as e:
-            event.fail(f"Failed to update user role: {e}")
 
     def _resource_reqs_from_config(self) -> ResourceRequirements:
         """Build resource requirements from charm config."""

@@ -54,11 +54,6 @@ config:
         automatically deduced from it).
         See https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
       type: string
-    authorization_enabled:
-      description: |
-        Whether the access control authorization integration is enabled.
-      type: boolean
-      default: true
     invitation_lifetime:
       description: |
         Duration an invitation/recovery link remains valid. E.g. "24h", "48h".
@@ -167,10 +162,7 @@ actions:
       email:
         type: string
         description: Email address of the user to invite.
-      role:
-        type: string
-        description: Role to assign (e.g. admin, member).
-    required: [tenant-id, email, role]
+    required: [tenant-id, email]
   provision-user:
     description: Directly add a user to a tenant without an invitation flow.
     params:
@@ -180,23 +172,7 @@ actions:
       email:
         type: string
         description: Email address of the user to provision.
-      role:
-        type: string
-        description: Role to assign (e.g. admin, member).
-    required: [tenant-id, email, role]
-  update-user-role:
-    description: Update a user's role within a tenant.
-    params:
-      tenant-id:
-        type: string
-        description: ID of the tenant.
-      user-id:
-        type: string
-        description: ID of the user.
-      role:
-        type: string
-        description: New role for the user.
-    required: [tenant-id, user-id, role]
+    required: [tenant-id, email]
 
 requires:
   logging:
@@ -219,11 +195,6 @@ requires:
     interface: postgresql_client
     optional: false
     limit: 1
-  openfga:
-    interface: openfga
-    limit: 1
-    description: |
-      Receive OpenFGA server's url and store information.
   kratos-info:
     interface: kratos_info
     limit: 1
@@ -293,7 +264,7 @@ resources:
   oci-image:
     type: oci-image
     description: OCI image for tenant-service
-    upstream-source: ghcr.io/canonical/tenant-service:v0.2.0
+    upstream-source: ghcr.io/canonical/tenant-service:v0.5.0
 
 parts:
   charm:

@@ -15,7 +15,6 @@ class TestCharmConfig:
             "https_proxy": "http://proxy:6666",
             "no_proxy": "localhost",
             "invitation_lifetime": "48h",
-            "authorization_enabled": False,
             "authn_allowed_subjects": "user1",
             "authn_allowed_scope": "email",
             "authn_issuer": "https://issuer.example.com",
@@ -37,7 +36,6 @@ class TestCharmConfig:
         assert env["HTTPS_PROXY"] == "http://proxy:6666"
         assert env["NO_PROXY"] == "localhost"
         assert env["INVITATION_LIFETIME"] == "48h"
-        assert "AUTHORIZATION_ENABLED" not in env
         assert "authn_allowed_subjects" not in env
         assert "authn_allowed_scope" not in env
         assert "authn_issuer" not in env
@@ -52,7 +50,6 @@ class TestCharmConfig:
         assert env["HTTPS_PROXY"] is None
         assert env["NO_PROXY"] is None
         assert env["INVITATION_LIFETIME"] == "24h"
-        assert "AUTHORIZATION_ENABLED" not in env
 
     def test_get_oauth_config(self, full_config: dict) -> None:
         config = CharmConfig(full_config)

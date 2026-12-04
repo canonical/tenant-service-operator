@@ -246,13 +246,11 @@ class TestInviteUserAction:
         mocked_cli.return_value.invite_user.return_value = "User invited"
         state = create_state()
         context.run(
-            context.on.action(
-                "invite-user", params={"tenant-id": "abc", "email": "a@b.c", "role": "admin"}
-            ),
+            context.on.action("invite-user", params={"tenant-id": "abc", "email": "a@b.c"}),
             state,
         )
         mocked_cli.return_value.invite_user.assert_called_once_with(
-            tenant_id="abc", email="a@b.c", role="admin", token=None
+            tenant_id="abc", email="a@b.c", token=None
         )
 
     def test_failure(
@@ -266,7 +264,7 @@ class TestInviteUserAction:
             context.run(
                 context.on.action(
                     "invite-user",
-                    params={"tenant-id": "abc", "email": "a@b.c", "role": "admin"},
+                    params={"tenant-id": "abc", "email": "a@b.c"},
                 ),
                 state,
             )
@@ -280,7 +278,7 @@ class TestInviteUserAction:
             context.run(
                 context.on.action(
                     "invite-user",
-                    params={"tenant-id": "abc", "email": "a@b.c", "role": "admin"},
+                    params={"tenant-id": "abc", "email": "a@b.c"},
                 ),
                 state,
             )
@@ -297,12 +295,12 @@ class TestProvisionUserAction:
         context.run(
             context.on.action(
                 "provision-user",
-                params={"tenant-id": "abc", "email": "a@b.c", "role": "member"},
+                params={"tenant-id": "abc", "email": "a@b.c"},
             ),
             state,
         )
         mocked_cli.return_value.provision_user.assert_called_once_with(
-            tenant_id="abc", email="a@b.c", role="member", token=None
+            tenant_id="abc", email="a@b.c", token=None
         )
 
     def test_failure(
@@ -316,7 +314,7 @@ class TestProvisionUserAction:
             context.run(
                 context.on.action(
                     "provision-user",
-                    params={"tenant-id": "abc", "email": "a@b.c", "role": "member"},
+                    params={"tenant-id": "abc", "email": "a@b.c"},
                 ),
                 state,
             )
@@ -330,57 +328,7 @@ class TestProvisionUserAction:
             context.run(
                 context.on.action(
                     "provision-user",
-                    params={"tenant-id": "abc", "email": "a@b.c", "role": "member"},
-                ),
-                state,
-            )
-
-
-class TestUpdateUserRoleAction:
-    def test_success(
-        self,
-        context: testing.Context,
-        mocked_cli: MagicMock,
-    ) -> None:
-        mocked_cli.return_value.update_user_role.return_value = "Role updated"
-        state = create_state()
-        context.run(
-            context.on.action(
-                "update-user-role",
-                params={"tenant-id": "abc", "user-id": "u1", "role": "admin"},
-            ),
-            state,
-        )
-        mocked_cli.return_value.update_user_role.assert_called_once_with(
-            tenant_id="abc", user_id="u1", role="admin", token=None
-        )
-
-    def test_failure(
-        self,
-        context: testing.Context,
-        mocked_cli: MagicMock,
-    ) -> None:
-        mocked_cli.return_value.update_user_role.side_effect = Exception("fail")
-        state = create_state()
-        with pytest.raises(testing.ActionFailed, match="Failed to update user role"):
-            context.run(
-                context.on.action(
-                    "update-user-role",
-                    params={"tenant-id": "abc", "user-id": "u1", "role": "admin"},
-                ),
-                state,
-            )
-
-    def test_container_not_ready(
-        self,
-        context: testing.Context,
-    ) -> None:
-        state = create_state(can_connect=False)
-        with pytest.raises(testing.ActionFailed, match="Workload container is not ready"):
-            context.run(
-                context.on.action(
-                    "update-user-role",
-                    params={"tenant-id": "abc", "user-id": "u1", "role": "admin"},
+                    params={"tenant-id": "abc", "email": "a@b.c"},
                 ),
                 state,
             )

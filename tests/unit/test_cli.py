@@ -9,7 +9,7 @@ from ops.model import Container
 from ops.pebble import ExecError
 
 from cli import CommandLine
-from exceptions import CreateFgaModelError, MigrationCheckError, MigrationError
+from exceptions import MigrationCheckError, MigrationError
 
 
 @pytest.fixture
@@ -108,50 +108,6 @@ class TestMigrationCheck:
 
         with pytest.raises(MigrationCheckError, match="some warning"):
             cli.migration_check(dsn="postgres://user:pass@host/db")
-
-
-class TestCreateOpenfgaModel:
-    def test_success(self, cli: CommandLine, mocked_container: MagicMock) -> None:
-        model_id = "01HT27W9Y00000000000000000"
-        process = MagicMock()
-        process.wait_output.return_value = (json.dumps({"model_id": model_id}), "")
-        mocked_container.exec.return_value = process
-
-        result = cli.create_openfga_model(
-            url="http://openfga:8080", api_token="token", store_id="store-1"
-        )
-
-        assert result == model_id
-        call_args = mocked_container.exec.call_args[0][0]
-        assert "create-fga-model" in call_args
-        assert "--fga-api-url" in call_args
-        assert "http://openfga:8080" in call_args
-        assert "--fga-api-token" in call_args
-        assert "token" in call_args
-        assert "--fga-store-id" in call_args
-        assert "store-1" in call_args
-
-    def test_failure(self, cli: CommandLine, mocked_container: MagicMock) -> None:
-        process = MagicMock()
-        process.wait_output.side_effect = ExecError(
-            ["tenant-service", "create-fga-model"], 1, "", ""
-        )
-        mocked_container.exec.return_value = process
-
-        with pytest.raises(CreateFgaModelError):
-            cli.create_openfga_model(
-                url="http://openfga:8080", api_token="token", store_id="store-1"
-            )
-
-    def test_missing_model_id_raises(self, cli: CommandLine, mocked_container: MagicMock) -> None:
-        process = MagicMock()
-        process.wait_output.return_value = (json.dumps({}), "")
-        mocked_container.exec.return_value = process
-
-        with pytest.raises(CreateFgaModelError):
-            cli.create_openfga_model(
-                url="http://openfga:8080", api_token="token", store_id="store-1"
-            )
 
 
 class TestTenantCommands:
@@ -351,46 +307,26 @@ class TestUserCommands:
         process.wait_output.return_value = ("User invited", "")
         mocked_container.exec.return_value = process
 
-        result = cli.invite_user(tenant_id="abc-123", email="a@b.c", role="admin")
+        result = cli.invite_user(tenant_id="abc-123", email="a@b.c")
 
         assert result == "User invited"
         call_args = mocked_container.exec.call_args[0][0]
         assert "users" in call_args
         assert "invite" in call_args
-        assert "abc-123" in call_args
-        assert "a@b.c" in call_args
-        assert "admin" in call_args
+        assert call_args[4:7] == ["abc-123", "a@b.c", "--grpc-endpoint"]
 
     def test_provision_user(self, cli: CommandLine, mocked_container: MagicMock) -> None:
         process = MagicMock()
         process.wait_output.return_value = ("User provisioned", "")
         mocked_container.exec.return_value = process
 
-        result = cli.provision_user(tenant_id="abc-123", email="a@b.c", role="member")
+        result = cli.provision_user(tenant_id="abc-123", email="a@b.c")
 
         assert result == "User provisioned"
         call_args = mocked_container.exec.call_args[0][0]
         assert "users" in call_args
         assert "provision" in call_args
-        assert "abc-123" in call_args
-        assert "a@b.c" in call_args
-        assert "member" in call_args
-
-    def test_update_user_role(self, cli: CommandLine, mocked_container: MagicMock) -> None:
-        process = MagicMock()
-        process.wait_output.return_value = ("Role updated", "")
-        mocked_container.exec.return_value = process
-
-        result = cli.update_user_role(tenant_id="abc-123", user_id="u1", role="admin")
-
-        assert result == "Role updated"
-        call_args = mocked_container.exec.call_args[0][0]
-        assert "users" in call_args
-        assert "update" in call_args
-        assert "abc-123" in call_args
-        assert "u1" in call_args
-        assert "--role" in call_args
-        assert "admin" in call_args
+        assert call_args[4:7] == ["abc-123", "a@b.c", "--grpc-endpoint"]
 
     def test_list_tenant_users_pagination(
         self, cli: CommandLine, mocked_container: MagicMock
@@ -427,7 +363,7 @@ class TestUserCommands:
         mocked_container.exec.return_value = process
 
         with pytest.raises(ExecError):
-            cli.invite_user(tenant_id="abc-123", email="a@b.c", role="admin")
+            cli.invite_user(tenant_id="abc-123", email="a@b.c")
 
     def test_provision_user_failure(self, cli: CommandLine, mocked_container: MagicMock) -> None:
         process = MagicMock()
@@ -437,14 +373,4 @@ class TestUserCommands:
         mocked_container.exec.return_value = process
 
         with pytest.raises(ExecError):
-            cli.provision_user(tenant_id="abc-123", email="a@b.c", role="member")
-
-    def test_update_user_role_failure(self, cli: CommandLine, mocked_container: MagicMock) -> None:
-        process = MagicMock()
-        process.wait_output.side_effect = ExecError(
-            ["tenant-service", "users", "update"], 1, "", "error"
-        )
-        mocked_container.exec.return_value = process
-
-        with pytest.raises(ExecError):
-            cli.update_user_role(tenant_id="abc-123", user_id="u1", role="admin")
+            cli.provision_user(tenant_id="abc-123", email="a@b.c")

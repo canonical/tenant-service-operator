@@ -13,8 +13,6 @@ from ops import ActiveStatus, BlockedStatus, StatusBase
 from constants import (
     DATABASE_INTEGRATION_NAME,
     KRATOS_INFO_INTEGRATION_NAME,
-    OPENFGA_INTEGRATION_NAME,
-    PEER_INTEGRATION_NAME,
     WORKLOAD_CONTAINER,
 )
 from exceptions import MigrationCheckError
@@ -50,8 +48,6 @@ def integration_existence(integration_name: str) -> Condition:
 
 
 database_integration_exists = integration_existence(DATABASE_INTEGRATION_NAME)
-peer_integration_exists = integration_existence(PEER_INTEGRATION_NAME)
-openfga_integration_exists = integration_existence(OPENFGA_INTEGRATION_NAME)
 kratos_info_integration_exists = integration_existence(KRATOS_INFO_INTEGRATION_NAME)
 
 
@@ -71,11 +67,6 @@ def migration_is_ready(charm: "TenantServiceOperatorCharm") -> bool:
         return not charm.migration_needed
     except MigrationCheckError:
         return False
-
-
-def openfga_store_readiness(charm: "TenantServiceOperatorCharm") -> bool:
-    """Check if the OpenFGA store is ready."""
-    return charm.openfga_integration.is_store_ready()
 
 
 def authentication_config_status(charm: "TenantServiceOperatorCharm") -> StatusBase:

@@ -36,9 +36,8 @@ All data sources implement `EnvVarConvertible` (`to_env_vars() -> EnvVars`).
 | `tenant-service version` | Set workload version |
 | `tenant-service migrate up --dsn <dsn>` | DB migration (leader only) |
 | `tenant-service migrate check --dsn <dsn>` | Check migration status |
-| `tenant-service create-fga-model ...` | Create OpenFGA model (leader only) |
 | `tenant-service tenant create/list/delete/activate/deactivate/update` | Tenant management (actions) |
-| `tenant-service users list/invite/provision/update` | User management (actions) |
+| `tenant-service users list/invite/provision` | User management (actions) |
 
 ## Critical Workflows
 
@@ -68,7 +67,6 @@ All data sources implement `EnvVarConvertible` (`to_env_vars() -> EnvVars`).
 - `kratos-info` (`kratos_info`) — Kratos admin endpoint URL
 
 ### Optional (existing libraries)
-- `openfga` (`openfga`) — Authorization model & tuple storage
 - `oauth` (`oauth`) — OAuth2/OIDC provider
 - `logging` (`loki_push_api`), `tracing` (`tracing`), `internal-route` (`traefik_route`), `receive-ca-cert` (`certificate_transfer`)
 
@@ -79,13 +77,13 @@ All data sources implement `EnvVarConvertible` (`to_env_vars() -> EnvVars`).
 - `kratos-login-webhook` (`kratos_login_webhook`) — Login webhook (new library, see ADR-0004)
 
 ### Peer
-- `tenant-service` (`tenant_service_peers`) — Share OpenFGA model ID across units
+- `tenant-service` (`tenant_service_peers`) — Signals a completed migration
 
 ## Actions
 
 - **Auth**: `get-access-token`
 - **Tenant management**: `create-tenant`, `list-tenants`, `delete-tenant`, `activate-tenant`, `deactivate-tenant`, `update-tenant`
-- **User management**: `list-tenant-users`, `invite-user`, `provision-user`, `update-user-role`
+- **User management**: `list-tenant-users`, `invite-user`, `provision-user`
 
 ## Testing Strategy
 
