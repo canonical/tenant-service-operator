@@ -6,14 +6,14 @@ on:
 jobs:
   update-charm-libs:
     name: Update Charm Libraries
-    uses: canonical/identity-team/.github/workflows/charm-libs-update.yaml@9fe7464fbcd4908f221d570f9bb40e97c76a1665 # v1.23.0
+    uses: canonical/identity-team/.github/workflows/charm-libs-update.yaml@3bb917ddb9822cb50a4b51445881c347f9da9443 # v1.23.1
     secrets:
       CHARMCRAFT_CREDENTIALS: ${{ secrets.CHARMCRAFT_CREDENTIALS }}
       PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
 
   tests:
     name: CI
-    uses: canonical/identity-team/.github/workflows/charm-pull-request.yaml@9fe7464fbcd4908f221d570f9bb40e97c76a1665 # v1.23.0
+    uses: canonical/identity-team/.github/workflows/charm-pull-request.yaml@3bb917ddb9822cb50a4b51445881c347f9da9443 # v1.23.1
     with:
       container-name: "tenant-service"
       use-charmcraftcache: true
