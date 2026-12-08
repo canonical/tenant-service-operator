@@ -9,6 +9,8 @@ from charms.data_platform_libs.v0.data_interfaces import DatabaseRequires
 from charms.hydra.v0.hydra_token_hook import AuthIn, HydraHookProvider, ProviderData
 from charms.kratos.v0.kratos_login_webhook import KratosLoginWebhookProvider
 from charms.kratos.v0.kratos_registration_webhook import KratosRegistrationWebhookProvider
+from charms.secure_token_service.v0.sts_info import StsInfoData as StsInfoRelationData
+from charms.secure_token_service.v0.sts_info import StsInfoRelationMissingError, StsInfoRequirer
 from charms.tempo_coordinator_k8s.v0.tracing import TracingEndpointRequirer
 from charms.tenant_service.v0.tenant_service_info import TenantServiceInfoProvider
 from charms.traefik_k8s.v0.traefik_route import TraefikRouteRequirer
@@ -24,6 +26,7 @@ from integrations import (
     KratosInfoData,
     KratosLoginWebhookIntegration,
     KratosRegistrationWebhookIntegration,
+    StsInfoData,
     TenantServiceInfoIntegration,
     TracingData,
 )
@@ -179,6 +182,29 @@ class TestKratosInfoData:
     def test_to_env_vars(self) -> None:
         data = KratosInfoData(admin_url="http://kratos-admin:4434")
         assert data.to_env_vars() == {"KRATOS_ADMIN_URL": "http://kratos-admin:4434"}
+
+
+class TestStsInfoData:
+    def test_load(self) -> None:
+        requirer = create_autospec(StsInfoRequirer)
+        requirer.get_sts_info.return_value = StsInfoRelationData(
+            http_address="http://sts:8080",
+            grpc_address="sts:9090",
+            jwks_url="http://sts:8080/.well-known/jwks.json",
+            tls_enabled=False,
+        )
+
+        data = StsInfoData.load(requirer)
+
+        assert data.to_env_vars() == {
+            "AUTHENTICATION_HTTP_JWKS_URL": "http://sts:8080/.well-known/jwks.json"
+        }
+
+    def test_load_no_relation(self) -> None:
+        requirer = create_autospec(StsInfoRequirer)
+        requirer.get_sts_info.side_effect = StsInfoRelationMissingError()
+
+        assert StsInfoData.load(requirer).to_env_vars() == {"AUTHENTICATION_HTTP_JWKS_URL": ""}
 
 
 class TestHydraHookIntegration:

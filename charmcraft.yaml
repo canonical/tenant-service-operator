@@ -207,6 +207,14 @@ requires:
     description: |
       Receive oauth server's info and a set of client credentials.
       This integration can be used to integrate the service with an OAuth2/OIDC Provider.
+  sts-info:
+    interface: sts_info
+    limit: 1
+    optional: true
+    description: |
+      Receive the URL of the Secure Token Service's key set. The HTTP API then admits only the
+      tokens that the gateway forwards, and the gRPC API keeps the tokens of the oauth integration
+      or of authn_issuer. It has no effect unless the oauth integration or authn_issuer is set.
   receive-ca-cert:
     interface: certificate_transfer
     description: |

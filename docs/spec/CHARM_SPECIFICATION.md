@@ -49,6 +49,9 @@ See `internal/config/specs.go` in the tenant-service repo for the full list.
 **From Kratos integration:**
 - `KRATOS_ADMIN_URL`
 
+**From the sts-info integration:**
+- `AUTHENTICATION_HTTP_JWKS_URL`
+
 **From charm config:**
 - `LOG_LEVEL`, `PORT`, `GRPC_PORT`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`,
   `INVITATION_LIFETIME`
@@ -113,6 +116,7 @@ Secrets                     ──→                        ──→ Relation 
 | Relation Name | Interface | Direction | Library | Purpose |
 |---------------|-----------|-----------|---------|---------|
 | `oauth` | `oauth` | requires | `charms.hydra.v0.oauth` | Receive OAuth2/OIDC provider info and client credentials |
+| `sts-info` | `sts_info` | requires | `charms.secure_token_service.v0.sts_info` | Receive the URL of the Secure Token Service's key set (`AUTHENTICATION_HTTP_JWKS_URL`): the HTTP API admits only the tokens the gateway forwards, the gRPC API keeps the tokens of `oauth` or `authn_issuer`. No effect without `oauth` or `authn_issuer` |
 | `logging` | `loki_push_api` | requires | `charms.loki_k8s.v1.loki_push_api` | Forward logs to Loki |
 | `tracing` | `tracing` | requires | `charms.tempo_coordinator_k8s.v0.tracing` | Send traces to Tempo |
 | `internal-route` | `traefik_route` | requires | `charms.traefik_k8s.v0.traefik_route` | Cross-cluster internal ingress |
@@ -149,6 +153,7 @@ Secrets                     ──→                        ──→ Relation 
   tracing ◄─────────────────┤──────────► kratos-login-webhook (NEW)
   internal-route ◄──────────┤
   receive-ca-cert ◄─────────┤
+  sts-info ◄────────────────┤
                             │
                     peers: tenant-service
 ```
@@ -286,6 +291,7 @@ Environment variables are composed from multiple `EnvVarConvertible` sources:
 - `CharmConfig`
 - `OAuthProviderData`
 - `KratosInfoData` (new — provides `KRATOS_ADMIN_URL`)
+- `StsInfoData`
 
 ## 11. gRPC Exposure
 
@@ -320,6 +326,9 @@ juju integrate tenant-service:kratos-registration-webhook kratos:kratos-registra
 
 # Hydra (OAuth)
 juju integrate tenant-service:oauth hydra
+
+# Secure Token Service (the tokens the gateway forwards)
+juju integrate tenant-service:sts-info secure-token-service
 
 # Observability
 juju integrate tenant-service:logging loki

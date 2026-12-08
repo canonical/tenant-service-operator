@@ -212,6 +212,21 @@ def kratos_info_relation() -> testing.Relation:
 
 
 @pytest.fixture
+def sts_info_relation() -> testing.Relation:
+    return testing.Relation(
+        endpoint="sts-info",
+        interface="sts_info",
+        remote_app_name="secure-token-service",
+        remote_app_data={
+            "http_address": "http://sts:8080",
+            "grpc_address": "sts:9090",
+            "jwks_url": "http://sts:8080/.well-known/jwks.json",
+            "tls_enabled": "false",
+        },
+    )
+
+
+@pytest.fixture
 def oauth_relation() -> testing.Relation:
     return testing.Relation(
         endpoint=OAUTH_INTEGRATION_NAME,
