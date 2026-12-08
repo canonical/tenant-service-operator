@@ -35,6 +35,7 @@ from charms.observability_libs.v0.kubernetes_compute_resources_patch import (
     adjust_resource_requirements,
 )
 from charms.prometheus_k8s.v0.prometheus_scrape import MetricsEndpointProvider
+from charms.secure_token_service.v0.sts_info import StsInfoRequirer
 from charms.tempo_coordinator_k8s.v0.tracing import TracingEndpointRequirer
 from charms.tenant_service.v0.tenant_service_info import TenantServiceInfoProvider
 from charms.traefik_k8s.v0.traefik_route import TraefikRouteRequirer
@@ -64,6 +65,7 @@ from constants import (
     PORT,
     PROMETHEUS_SCRAPE_INTEGRATION_NAME,
     PUBLIC_ROUTE_INTEGRATION_NAME,
+    STS_INFO_INTEGRATION_NAME,
     TEMPO_TRACING_INTEGRATION_NAME,
     WORKLOAD_CONTAINER,
 )
@@ -85,6 +87,7 @@ from integrations import (
     PeerData,
     PermissionIngestionData,
     PublicRouteData,
+    StsInfoData,
     TenantServiceInfoIntegration,
     TLSCertificates,
     TracingData,
@@ -128,6 +131,7 @@ class TenantServiceOperatorCharm(ops.CharmBase):
         self.permission_ingestion_requirer = AuthorizationServiceListenerInfoRequirer(
             self, relation_name=PERMISSION_INGESTION_INTEGRATION_NAME
         )
+        self.sts_info_requirer = StsInfoRequirer(self, relation_name=STS_INFO_INTEGRATION_NAME)
 
         self.hydra_token_hook = HydraHookProvider(self)
         self.hydra_token_hook_integration = HydraHookIntegration(self.hydra_token_hook)
@@ -238,6 +242,14 @@ class TenantServiceOperatorCharm(ops.CharmBase):
         )
         self.framework.observe(
             self.on[KRATOS_INFO_INTEGRATION_NAME].relation_broken, self._on_holistic_handler
+        )
+
+        # STS info relation
+        self.framework.observe(
+            self.sts_info_requirer.on.sts_info_relation_updated, self._on_holistic_handler
+        )
+        self.framework.observe(
+            self.sts_info_requirer.on.sts_info_relation_broken, self._on_holistic_handler
         )
 
         # Kratos login webhook relation
@@ -366,6 +378,7 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             self._config,
             oauth_provider_data,
             KratosInfoData.load(self.model, KRATOS_INFO_INTEGRATION_NAME),
+            StsInfoData.load(self.sts_info_requirer),
         ]
         if permission_ingestion_integration_exists(self) and standalone_mode_is_ready(self):
             sources.append(
