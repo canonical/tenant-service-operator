@@ -5,8 +5,12 @@ import base64
 from unittest.mock import MagicMock, create_autospec, mock_open, patch
 
 import pytest
+from authorization_service_public_info import (
+    AuthorizationServicePublicInfoRequirer,
+)
 from charms.data_platform_libs.v0.data_interfaces import DatabaseRequires
 from charms.hydra.v0.hydra_token_hook import AuthIn, HydraHookProvider, ProviderData
+from charms.hydra.v0.oauth import OAuthRequirer
 from charms.kratos.v0.kratos_login_webhook import KratosLoginWebhookProvider
 from charms.kratos.v0.kratos_registration_webhook import KratosRegistrationWebhookProvider
 from charms.tempo_coordinator_k8s.v0.tracing import TracingEndpointRequirer
@@ -18,12 +22,14 @@ from scenario import Relation
 
 from constants import PORT
 from integrations import (
+    AuthorizationServicePublicInfoData,
     DatabaseConfig,
     HydraHookIntegration,
     InternalIngressData,
     KratosInfoData,
     KratosLoginWebhookIntegration,
     KratosRegistrationWebhookIntegration,
+    OAuthProviderData,
     TenantServiceInfoIntegration,
     TracingData,
 )
@@ -312,3 +318,68 @@ class TestTenantServiceInfoIntegration:
             grpc_url="grpc://tenant-service:50051",
             allowed_scope="tenant-service",
         )
+
+
+class TestOAuthProviderData:
+    def test_to_env_vars(self) -> None:
+        data = OAuthProviderData(
+            auth_enabled=True,
+            oidc_issuer_url="https://hydra.example.com",
+            allowed_subjects="sub1",
+            allowed_scope="tenant-service",
+            client_id="client-id",
+        )
+        env = data.to_env_vars()
+        assert env["AUTHENTICATION_ENABLED"] is True
+        assert env["AUTHENTICATION_ISSUER"] == "https://hydra.example.com"
+        assert env["AUTHENTICATION_ALLOWED_SUBJECTS"] == "sub1,client-id"
+        assert env["AUTHENTICATION_REQUIRED_SCOPE"] == "tenant-service"
+        assert "SERVICE_TOKEN_URL" not in env
+        assert "SERVICE_CLIENT_ID" not in env
+        assert "SERVICE_CLIENT_SECRET" not in env
+
+
+class TestAuthorizationServicePublicInfoData:
+    @pytest.fixture
+    def mocked_requirer(self) -> MagicMock:
+        return create_autospec(AuthorizationServicePublicInfoRequirer)
+
+    @pytest.fixture
+    def mocked_oauth_requirer(self) -> MagicMock:
+        mocked = create_autospec(OAuthRequirer)
+        mocked.is_client_created.return_value = True
+        info = MagicMock()
+        info.token_endpoint = "https://hydra.example.com/oauth2/token"
+        info.client_id = "client-id"
+        info.client_secret = "client-secret"
+        mocked.get_provider_info.return_value = info
+        return mocked
+
+    def test_load_with_grpc_url_and_oauth(
+        self, mocked_requirer: MagicMock, mocked_oauth_requirer: MagicMock
+    ) -> None:
+        mocked_requirer.get_grpc_url.return_value = "authorization-service-listener:9091"
+        data = AuthorizationServicePublicInfoData.load(mocked_requirer, mocked_oauth_requirer)
+        assert data.grpc_url == "authorization-service-listener:9091"
+        assert data.to_env_vars() == {
+            "PERMISSIONS_PUBLISHING_MODE": "standalone",
+            "AUTHORIZATION_SERVICE_GRPC_ADDRESS": "authorization-service-listener:9091",
+            "SERVICE_TOKEN_URL": "https://hydra.example.com/oauth2/token",
+            "SERVICE_CLIENT_ID": "client-id",
+            "SERVICE_CLIENT_SECRET": "client-secret",
+        }
+
+    def test_load_empty(
+        self, mocked_requirer: MagicMock, mocked_oauth_requirer: MagicMock
+    ) -> None:
+        mocked_requirer.get_grpc_url.return_value = None
+        mocked_oauth_requirer.is_client_created.return_value = False
+        data = AuthorizationServicePublicInfoData.load(mocked_requirer, mocked_oauth_requirer)
+        assert data.grpc_url == ""
+        assert data.to_env_vars() == {
+            "PERMISSIONS_PUBLISHING_MODE": "standalone",
+            "AUTHORIZATION_SERVICE_GRPC_ADDRESS": "",
+            "SERVICE_TOKEN_URL": "",
+            "SERVICE_CLIENT_ID": "",
+            "SERVICE_CLIENT_SECRET": "",
+        }
