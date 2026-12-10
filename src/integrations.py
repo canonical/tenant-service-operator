@@ -10,6 +10,9 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
 
+from authorization_service_public_info import (
+    AuthorizationServicePublicInfoRequirer,
+)
 from charms.certificate_transfer_interface.v1.certificate_transfer import (
     CertificateTransferRequires,
 )
@@ -50,6 +53,7 @@ from constants import (
     PEER_INTEGRATION_NAME,
     PORT,
     POSTGRESQL_DSN_TEMPLATE,
+    STANDALONE_PUBLISHING_MODE,
 )
 from env_vars import EnvVars
 
@@ -361,8 +365,6 @@ class OAuthProviderData:
     allowed_scope: str = ""
     client_id: str = ""
     jwks_url: str = ""
-    token_endpoint: str = ""
-    client_secret: str = ""
 
     def to_env_vars(self) -> EnvVars:
         """Get OAuth env vars."""
@@ -404,9 +406,7 @@ class OAuthIntegration:
                 oidc_issuer_url=info.issuer_url,
                 allowed_subjects=allowed_subjects,
                 allowed_scope=allowed_scope,
-                token_endpoint=info.token_endpoint,
                 client_id=info.client_id,
-                client_secret=info.client_secret,
             )
 
         if issuer:
@@ -460,3 +460,50 @@ class TLSCertificates:
         ca_bundle = "\n".join(sorted(ca_certs))
 
         return cls(ca_bundle=ca_bundle)
+
+
+@dataclass(frozen=True)
+class AuthorizationServicePublicInfoData:
+    """The data source for standalone permission event publishing.
+
+    ``grpc_url`` published by ``authorization_service_public_info`` (from
+    ``authorization-service-listener``) is a scheme-free ``host:port`` string
+    (matching ``sso_service_info`` and ``tenant_service_info``), as required by
+    ``AUTHORIZATION_SERVICE_GRPC_ADDRESS`` for ``google.golang.org/grpc.NewClient``.
+    """
+
+    grpc_url: str = ""
+    token_endpoint: str = ""
+    client_id: str = ""
+    client_secret: str = ""
+
+    def to_env_vars(self) -> EnvVars:
+        """Get standalone permission publishing env vars."""
+        return {
+            "PERMISSIONS_PUBLISHING_MODE": STANDALONE_PUBLISHING_MODE,
+            "AUTHORIZATION_SERVICE_GRPC_ADDRESS": self.grpc_url,
+            "SERVICE_TOKEN_URL": self.token_endpoint,
+            "SERVICE_CLIENT_ID": self.client_id,
+            "SERVICE_CLIENT_SECRET": self.client_secret,
+        }
+
+    @classmethod
+    def load(
+        cls,
+        requirer: AuthorizationServicePublicInfoRequirer,
+        oauth_requirer: OAuthRequirer,
+    ) -> "AuthorizationServicePublicInfoData":
+        """Load the authorization-service-listener gRPC URL and OAuth client credentials."""
+        token_endpoint = ""
+        client_id = ""
+        client_secret = ""
+        if oauth_requirer.is_client_created() and (info := oauth_requirer.get_provider_info()):
+            token_endpoint = info.token_endpoint or ""
+            client_id = info.client_id or ""
+            client_secret = info.client_secret or ""
+        return cls(
+            grpc_url=requirer.get_grpc_url() or "",
+            token_endpoint=token_endpoint,
+            client_id=client_id,
+            client_secret=client_secret,
+        )

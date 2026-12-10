@@ -12,6 +12,9 @@ from secrets import token_hex
 
 import ops
 import requests
+from authorization_service_public_info import (
+    AuthorizationServicePublicInfoRequirer,
+)
 from charms.certificate_transfer_interface.v1.certificate_transfer import (
     CertificateTransferRequires,
 )
@@ -41,6 +44,7 @@ from configs import CharmConfig
 from constants import (
     API_TOKEN_SECRET_KEY,
     API_TOKEN_SECRET_LABEL,
+    AUTHORIZATION_SERVICE_PUBLIC_INFO_INTEGRATION_NAME,
     CERTIFICATE_TRANSFER_INTEGRATION_NAME,
     DATABASE_INTEGRATION_NAME,
     GRAFANA_DASHBOARD_INTEGRATION_NAME,
@@ -60,6 +64,7 @@ from constants import (
     TEMPO_TRACING_INTEGRATION_NAME,
     WORKLOAD_CONTAINER,
 )
+from env_vars import EnvVarConvertible
 from exceptions import (
     CharmError,
     MigrationCheckError,
@@ -67,6 +72,7 @@ from exceptions import (
     PebbleError,
 )
 from integrations import (
+    AuthorizationServicePublicInfoData,
     DatabaseConfig,
     HydraHookIntegration,
     InternalIngressData,
@@ -84,11 +90,14 @@ from services import PebbleService, WorkloadService
 from utils import (
     NOOP_CONDITIONS,
     authentication_config_status,
+    authorization_service_public_info_integration_exists,
     container_connectivity,
     database_integration_exists,
     database_resource_is_created,
     kratos_info_integration_exists,
     migration_is_ready,
+    oauth_integration_exists,
+    standalone_mode_is_ready,
 )
 
 logger = logging.getLogger(__name__)
@@ -110,6 +119,10 @@ class TenantServiceOperatorCharm(ops.CharmBase):
 
         self.oauth_requirer = OAuthRequirer(self, relation_name=OAUTH_INTEGRATION_NAME)
         self.oauth_integration = OAuthIntegration(self.oauth_requirer)
+
+        self.authz_public_info_requirer = AuthorizationServicePublicInfoRequirer(
+            self, relation_name=AUTHORIZATION_SERVICE_PUBLIC_INFO_INTEGRATION_NAME
+        )
 
         self.hydra_token_hook = HydraHookProvider(self)
         self.hydra_token_hook_integration = HydraHookIntegration(self.hydra_token_hook)
@@ -232,6 +245,20 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             self._on_holistic_handler,
         )
 
+        # Authorization Service public info relation
+        self.framework.observe(
+            self.on[AUTHORIZATION_SERVICE_PUBLIC_INFO_INTEGRATION_NAME].relation_created,
+            self._on_holistic_handler,
+        )
+        self.framework.observe(
+            self.authz_public_info_requirer.on.authorization_service_public_info_changed,
+            self._on_holistic_handler,
+        )
+        self.framework.observe(
+            self.authz_public_info_requirer.on.authorization_service_public_info_removed,
+            self._on_holistic_handler,
+        )
+
         # Certificate transfer relation
         self.framework.observe(
             self.certificate_transfer_requirer.on.certificate_set_updated,
@@ -316,14 +343,23 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             issuer=oauth_config.get("authn_issuer") or "",
         )
 
-        return self._pebble_service.render_pebble_layer(
+        sources: list[EnvVarConvertible] = [
             TracingData.load(self.tracing_requirer),
             self._cached_database_config,
             self._secrets,
             self._config,
             oauth_provider_data,
             KratosInfoData.load(self.model, KRATOS_INFO_INTEGRATION_NAME),
-        )
+        ]
+        if authorization_service_public_info_integration_exists(self):
+            sources.append(
+                AuthorizationServicePublicInfoData.load(
+                    self.authz_public_info_requirer,
+                    self.oauth_requirer,
+                )
+            )
+
+        return self._pebble_service.render_pebble_layer(*sources)
 
     @property
     def _hydra_hook_url(self) -> str:
@@ -499,6 +535,13 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             return False
         return True
 
+    def _ensure_standalone_mode(self) -> bool:
+        """Ensure standalone permission publishing prerequisites are ready."""
+        if not standalone_mode_is_ready(self):
+            self._stop_workload_service()
+            return False
+        return True
+
     def _on_holistic_handler(self, event: ops.EventBase) -> None:
         """Entry point for the centralized reconciliation handler.
 
@@ -523,6 +566,7 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             self._ensure_tenant_service_info,
             self._ensure_internal_ingress,
             self._ensure_database_migration,
+            self._ensure_standalone_mode,
             self._ensure_tls,
         ]:
             try:
@@ -583,13 +627,17 @@ class TenantServiceOperatorCharm(ops.CharmBase):
         self.internal_ingress._relation = event.relation
         self._on_holistic_handler(event)
 
-    def _on_database_integration_broken(self, event: ops.RelationBrokenEvent) -> None:
-        """Handle the database relation-broken event."""
+    def _stop_workload_service(self) -> None:
+        """Stop the workload service if the container is reachable."""
         if self._container.can_connect():
             try:
                 self._container.stop(WORKLOAD_CONTAINER)
             except ops.pebble.Error:
-                logger.warning("Failed to stop workload service after database relation broken")
+                logger.warning("Failed to stop workload service")
+
+    def _on_database_integration_broken(self, event: ops.RelationBrokenEvent) -> None:
+        """Handle the database relation-broken event."""
+        self._stop_workload_service()
 
     def _on_resource_patch_failed(self, event: K8sResourcePatchFailedEvent) -> None:
         """Handle the resource-patch-failed event."""
@@ -620,13 +668,13 @@ class TenantServiceOperatorCharm(ops.CharmBase):
                 )
             )
 
-        if can_connect and not self._workload_service.is_running():
-            event.add_status(ops.WaitingStatus("Waiting for the service to start"))
-
         self._collect_integration_statuses(event)
 
         if migration_status := self._get_migration_status():
             event.add_status(migration_status)
+
+        if can_connect and not self._workload_service.is_running():
+            event.add_status(ops.WaitingStatus("Waiting for the service to start"))
 
         event.add_status(self.resources_patch.get_status())
         event.add_status(ops.ActiveStatus())
@@ -642,6 +690,27 @@ class TenantServiceOperatorCharm(ops.CharmBase):
         if not kratos_info_integration_exists(self):
             event.add_status(
                 ops.BlockedStatus(f"Missing integration {KRATOS_INFO_INTEGRATION_NAME}")
+            )
+
+        self._collect_standalone_statuses(event)
+
+    def _collect_standalone_statuses(self, event: ops.CollectStatusEvent) -> None:
+        """Collect statuses for standalone permission publishing mode."""
+        if not authorization_service_public_info_integration_exists(self):
+            return
+
+        if not self.authz_public_info_requirer.is_ready():
+            event.add_status(
+                ops.WaitingStatus(
+                    f"Waiting for {AUTHORIZATION_SERVICE_PUBLIC_INFO_INTEGRATION_NAME}"
+                )
+            )
+
+        if not oauth_integration_exists(self):
+            event.add_status(ops.BlockedStatus(f"Missing integration {OAUTH_INTEGRATION_NAME}"))
+        elif not self.oauth_integration.is_ready():
+            event.add_status(
+                ops.WaitingStatus(f"Waiting for {OAUTH_INTEGRATION_NAME} integration")
             )
 
     # Actions

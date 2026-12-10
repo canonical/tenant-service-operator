@@ -213,6 +213,14 @@ requires:
       Receive a CA cert.
       This relation can be used with a local CA to obtain the CA cert that was used to sign proxied
       endpoints.
+  authorization-service-public-info:
+    interface: authorization_service_public_info
+    limit: 1
+    optional: true
+    description: |
+      Receive the Authorization Service Listener gRPC endpoint to enable
+      standalone permission event publishing. Requires the oauth integration
+      (cannot be combined with manual authn_issuer / authn_jwks_url config).
 
 provides:
   metrics-endpoint:
@@ -275,6 +283,7 @@ parts:
     build-packages:
       - "rustc-1.85"
       - "cargo-1.85"
+      - "git"
   templates:
     plugin: dump
     source: .
