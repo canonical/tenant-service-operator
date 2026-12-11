@@ -106,6 +106,7 @@ from utils import (
     permission_ingestion_integration_exists,
     standalone_mode_is_ready,
     standalone_mode_status,
+    sts_info_integration_exists,
 )
 
 logger = logging.getLogger(__name__)
@@ -736,6 +737,9 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             )
 
         event.add_status(standalone_mode_status(self))
+
+        if sts_info_integration_exists(self) and not self.sts_info_requirer.is_ready():
+            event.add_status(ops.WaitingStatus(f"Waiting for {STS_INFO_INTEGRATION_NAME} data"))
 
     # Actions
 

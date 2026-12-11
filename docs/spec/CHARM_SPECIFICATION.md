@@ -268,6 +268,7 @@ Status is reported via `_on_collect_status` (Juju `collect-unit-status` hook):
 | Missing `pg-database` | `BlockedStatus("Missing integration pg-database")` |
 | Database not created | `WaitingStatus("Waiting for database creation")` |
 | Missing `kratos-info` | `BlockedStatus("Missing integration kratos-info")` |
+| `sts-info` related, its data empty or invalid | `WaitingStatus("Waiting for sts-info data")` |
 | Migration pending (leader) | `WaitingStatus("Waiting for database migration")` |
 | Migration pending (non-leader) | `WaitingStatus("Waiting for leader unit to run the migration")` |
 | Migration check failed | `BlockedStatus("Migration check failed: ...")` |
@@ -276,6 +277,7 @@ Status is reported via `_on_collect_status` (Juju `collect-unit-status` hook):
 | Missing `oauth` (when `permission-ingestion` is integrated) | `BlockedStatus("Missing integration oauth")` |
 | Unready `permission-ingestion` (when integrated) | `WaitingStatus("Waiting for permission-ingestion")` |
 | Workload service not running (evaluated after integration & migration statuses) | `WaitingStatus("Waiting for the service to start")` |
+| `sts-info` related, no `oauth` or `authn_issuer` | `ActiveStatus("Ignoring sts-info integration: authentication is disabled")` |
 | Resource patch failed | from `KubernetesComputeResourcesPatch.get_status()` |
 | All good | `ActiveStatus()` |
 
