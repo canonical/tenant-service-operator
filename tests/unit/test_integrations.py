@@ -10,7 +10,11 @@ from charms.hydra.v0.hydra_token_hook import AuthIn, HydraHookProvider, Provider
 from charms.kratos.v0.kratos_login_webhook import KratosLoginWebhookProvider
 from charms.kratos.v0.kratos_registration_webhook import KratosRegistrationWebhookProvider
 from charms.secure_token_service.v0.sts_info import StsInfoData as StsInfoRelationData
-from charms.secure_token_service.v0.sts_info import StsInfoRelationMissingError, StsInfoRequirer
+from charms.secure_token_service.v0.sts_info import (
+    StsInfoRelationDataMissingError,
+    StsInfoRelationMissingError,
+    StsInfoRequirer,
+)
 from charms.tempo_coordinator_k8s.v0.tracing import TracingEndpointRequirer
 from charms.tenant_service.v0.tenant_service_info import TenantServiceInfoProvider
 from charms.traefik_k8s.v0.traefik_route import TraefikRouteRequirer
@@ -205,6 +209,17 @@ class TestStsInfoData:
         requirer.get_sts_info.side_effect = StsInfoRelationMissingError()
 
         assert StsInfoData.load(requirer).to_env_vars() == {"AUTHENTICATION_HTTP_JWKS_URL": ""}
+
+    def test_load_data_missing(self, caplog: pytest.LogCaptureFixture) -> None:
+        requirer = create_autospec(StsInfoRequirer)
+        requirer.get_sts_info.side_effect = StsInfoRelationDataMissingError(
+            "Missing relation data"
+        )
+
+        data = StsInfoData.load(requirer)
+
+        assert data.to_env_vars() == {"AUTHENTICATION_HTTP_JWKS_URL": ""}
+        assert "The sts-info integration has no valid data yet" in caplog.text
 
 
 class TestHydraHookIntegration:

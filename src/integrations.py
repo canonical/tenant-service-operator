@@ -30,7 +30,11 @@ from charms.kratos.v0.kratos_registration_webhook import (
 from charms.kratos.v0.kratos_registration_webhook import (
     ProviderData as KratosRegistrationProviderData,
 )
-from charms.secure_token_service.v0.sts_info import StsInfoRelationError, StsInfoRequirer
+from charms.secure_token_service.v0.sts_info import (
+    StsInfoRelationDataMissingError,
+    StsInfoRelationMissingError,
+    StsInfoRequirer,
+)
 from charms.tempo_coordinator_k8s.v0.tracing import TracingEndpointRequirer
 from charms.tenant_service.v0.tenant_service_info import (
     TenantServiceInfoProvider,
@@ -210,7 +214,10 @@ class StsInfoData:
         """Load the Secure Token Service's key set URL from the relation databag."""
         try:
             return cls(jwks_url=requirer.get_sts_info().jwks_url)
-        except StsInfoRelationError:
+        except StsInfoRelationMissingError:
+            return cls()
+        except StsInfoRelationDataMissingError:
+            logger.warning("The sts-info integration has no valid data yet")
             return cls()
 
 

@@ -92,6 +92,7 @@ from utils import (
     database_resource_is_created,
     kratos_info_integration_exists,
     migration_is_ready,
+    sts_info_integration_exists,
 )
 
 logger = logging.getLogger(__name__)
@@ -657,6 +658,9 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             event.add_status(
                 ops.BlockedStatus(f"Missing integration {KRATOS_INFO_INTEGRATION_NAME}")
             )
+
+        if sts_info_integration_exists(self) and not self.sts_info_requirer.is_ready():
+            event.add_status(ops.WaitingStatus(f"Waiting for {STS_INFO_INTEGRATION_NAME} data"))
 
     # Actions
 
