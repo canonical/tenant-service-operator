@@ -464,6 +464,32 @@ class TestCollectStatusEvent:
 
         assert isinstance(state_out.unit_status, testing.BlockedStatus)
 
+    def test_status_when_sts_info_data_missing(
+        self,
+        context: testing.Context,
+        all_satisfied_conditions: MagicMock,
+    ) -> None:
+        sts_info_relation = testing.Relation(endpoint="sts-info", interface="sts_info")
+        state = create_state(relations=[sts_info_relation])
+
+        state_out = context.run(context.on.collect_unit_status(), state)
+
+        assert state_out.unit_status == testing.WaitingStatus("Waiting for sts-info data")
+
+    def test_status_when_sts_info_without_authentication(
+        self,
+        context: testing.Context,
+        all_satisfied_conditions: MagicMock,
+        sts_info_relation: testing.Relation,
+    ) -> None:
+        state = create_state(relations=[sts_info_relation])
+
+        state_out = context.run(context.on.collect_unit_status(), state)
+
+        assert state_out.unit_status == testing.ActiveStatus(
+            "Ignoring sts-info integration: authentication is disabled"
+        )
+
     @pytest.mark.parametrize(
         "condition, condition_value, status, message, leader",
         [
@@ -691,6 +717,48 @@ class TestKratosInfoEvents:
         context.run(context.on.relation_broken(kratos_info_relation), state)
 
         mocked_charm_holistic_handler.assert_called_once()
+
+
+class TestStsInfoEvents:
+    def test_on_sts_info_changed(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        sts_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+    ) -> None:
+        state = create_state(
+            relations=[database_relation, peer_relation, kratos_info_relation, sts_info_relation],
+            secrets=[api_token_secret],
+        )
+
+        state_out = context.run(context.on.relation_changed(sts_info_relation), state)
+
+        layer = state_out.get_container("tenant-service").layers["tenant-service"]
+        env = layer.services.get("tenant-service").environment
+        assert env["AUTHENTICATION_HTTP_JWKS_URL"] == "http://sts:8080/.well-known/jwks.json"
+
+    def test_on_sts_info_broken(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        sts_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+    ) -> None:
+        state = create_state(
+            relations=[database_relation, peer_relation, kratos_info_relation, sts_info_relation],
+            secrets=[api_token_secret],
+        )
+
+        state_out = context.run(context.on.relation_broken(sts_info_relation), state)
+
+        layer = state_out.get_container("tenant-service").layers["tenant-service"]
+        env = layer.services.get("tenant-service").environment
+        assert env["AUTHENTICATION_HTTP_JWKS_URL"] == ""
 
 
 class TestKratosLoginWebhookEvents:

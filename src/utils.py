@@ -13,6 +13,7 @@ from ops import ActiveStatus, BlockedStatus, StatusBase
 from constants import (
     DATABASE_INTEGRATION_NAME,
     KRATOS_INFO_INTEGRATION_NAME,
+    STS_INFO_INTEGRATION_NAME,
     WORKLOAD_CONTAINER,
 )
 from exceptions import MigrationCheckError
@@ -49,6 +50,7 @@ def integration_existence(integration_name: str) -> Condition:
 
 database_integration_exists = integration_existence(DATABASE_INTEGRATION_NAME)
 kratos_info_integration_exists = integration_existence(KRATOS_INFO_INTEGRATION_NAME)
+sts_info_integration_exists = integration_existence(STS_INFO_INTEGRATION_NAME)
 
 
 def container_connectivity(charm: "TenantServiceOperatorCharm") -> bool:
@@ -87,6 +89,14 @@ def authentication_config_status(charm: "TenantServiceOperatorCharm") -> StatusB
     ):
         logger.error("authn_issuer config key must be set when using authentication config.")
         return BlockedStatus("Invalid authentication configuration")
+
+    if (
+        not oauth_relation_ready
+        and not oauth_config.get("authn_issuer")
+        and sts_info_integration_exists(charm)
+    ):
+        logger.warning("The sts-info integration is ignored: authentication is disabled.")
+        return ActiveStatus("Ignoring sts-info integration: authentication is disabled")
 
     return ActiveStatus()
 

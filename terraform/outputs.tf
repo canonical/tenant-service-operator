@@ -16,6 +16,7 @@ output "requires" {
     pg-database     = "pg-database"
     internal-route  = "internal-route"
     kratos-info     = "kratos-info"
+    sts-info        = "sts-info"
   }
 }
 
