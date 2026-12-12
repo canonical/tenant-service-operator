@@ -9,13 +9,14 @@ output "app_name" {
 output "requires" {
   description = "The Juju integrations that the charm requires"
   value = {
-    logging         = "logging"
-    tracing         = "tracing"
-    oauth           = "oauth"
-    receive-ca-cert = "receive-ca-cert"
-    pg-database     = "pg-database"
-    internal-route  = "internal-route"
-    kratos-info     = "kratos-info"
+    logging                           = "logging"
+    tracing                           = "tracing"
+    oauth                             = "oauth"
+    receive-ca-cert                   = "receive-ca-cert"
+    pg-database                       = "pg-database"
+    internal-route                    = "internal-route"
+    kratos-info                       = "kratos-info"
+    authorization-service-public-info = "authorization-service-public-info"
   }
 }
 

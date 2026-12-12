@@ -11,8 +11,10 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from ops import ActiveStatus, BlockedStatus, StatusBase
 
 from constants import (
+    AUTHORIZATION_SERVICE_PUBLIC_INFO_INTEGRATION_NAME,
     DATABASE_INTEGRATION_NAME,
     KRATOS_INFO_INTEGRATION_NAME,
+    OAUTH_INTEGRATION_NAME,
     WORKLOAD_CONTAINER,
 )
 from exceptions import MigrationCheckError
@@ -49,6 +51,10 @@ def integration_existence(integration_name: str) -> Condition:
 
 database_integration_exists = integration_existence(DATABASE_INTEGRATION_NAME)
 kratos_info_integration_exists = integration_existence(KRATOS_INFO_INTEGRATION_NAME)
+oauth_integration_exists = integration_existence(OAUTH_INTEGRATION_NAME)
+authorization_service_public_info_integration_exists = integration_existence(
+    AUTHORIZATION_SERVICE_PUBLIC_INFO_INTEGRATION_NAME
+)
 
 
 def container_connectivity(charm: "TenantServiceOperatorCharm") -> bool:
@@ -95,6 +101,17 @@ def authentication_config_is_valid(charm: "TenantServiceOperatorCharm") -> bool:
     """Check if the authentication configuration is valid."""
     status = authentication_config_status(charm)
     return isinstance(status, ActiveStatus)
+
+
+def standalone_mode_is_ready(charm: "TenantServiceOperatorCharm") -> bool:
+    """Check if standalone permission publishing prerequisites are satisfied."""
+    if not authorization_service_public_info_integration_exists(charm):
+        return True
+    return (
+        charm.authz_public_info_requirer.is_ready()
+        and oauth_integration_exists(charm)
+        and charm.oauth_integration.is_ready()
+    )
 
 
 NOOP_CONDITIONS: tuple[Condition, ...] = (

@@ -14,7 +14,9 @@ from pytest_mock import MockerFixture
 from unit.conftest import create_state
 
 from constants import (
+    AUTHORIZATION_SERVICE_PUBLIC_INFO_INTEGRATION_NAME,
     KRATOS_INFO_INTEGRATION_NAME,
+    OAUTH_INTEGRATION_NAME,
     WORKLOAD_CONTAINER,
 )
 from exceptions import MigrationCheckError, MigrationError
@@ -857,3 +859,322 @@ class TestSecretMissing:
         secrets = Secrets(mock_model)
         with pytest.raises(ValueError, match="API token secret is not available"):
             secrets.to_env_vars()
+
+
+class TestStandaloneMode:
+    def test_standalone_mode_happy_path(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        oauth_relation: testing.Relation,
+        authz_public_info_relation: testing.Relation,
+    ) -> None:
+        client_secret = testing.Secret(
+            id="tenant-service-client-secret",
+            tracked_content={"secret": "supersecret"},
+            latest_content={"secret": "supersecret"},
+        )
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                oauth_relation,
+                authz_public_info_relation,
+            ],
+            secrets=[client_secret, api_token_secret],
+        )
+
+        state_out = context.run(
+            context.on.pebble_ready(state.get_container(WORKLOAD_CONTAINER)), state
+        )
+
+        assert state_out.unit_status == testing.ActiveStatus()
+        env = (
+            state_out
+            .get_container(WORKLOAD_CONTAINER)
+            .layers["tenant-service"]
+            .services["tenant-service"]
+            .environment
+        )
+        assert env["PERMISSIONS_PUBLISHING_MODE"] == "standalone"
+        assert env["AUTHORIZATION_SERVICE_GRPC_ADDRESS"] == "authorization-service-listener:9091"
+        assert env["SERVICE_TOKEN_URL"] == "https://hydra.example.com/oauth2/token"
+        assert env["SERVICE_CLIENT_ID"] == "tenant-service-client-id"
+        assert env["SERVICE_CLIENT_SECRET"] == "supersecret"
+
+    def test_noop_mode_omits_service_credentials_even_when_oauth_present(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        oauth_relation: testing.Relation,
+    ) -> None:
+        client_secret = testing.Secret(
+            id="tenant-service-client-secret",
+            tracked_content={"secret": "supersecret"},
+            latest_content={"secret": "supersecret"},
+        )
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                oauth_relation,
+            ],
+            secrets=[client_secret, api_token_secret],
+        )
+
+        state_out = context.run(
+            context.on.pebble_ready(state.get_container(WORKLOAD_CONTAINER)), state
+        )
+
+        assert state_out.unit_status == testing.ActiveStatus()
+        env = (
+            state_out
+            .get_container(WORKLOAD_CONTAINER)
+            .layers["tenant-service"]
+            .services["tenant-service"]
+            .environment
+        )
+        assert env["PERMISSIONS_PUBLISHING_MODE"] == "noop"
+        assert env["AUTHORIZATION_SERVICE_GRPC_ADDRESS"] == ""
+        assert env["SERVICE_TOKEN_URL"] == ""
+        assert env["SERVICE_CLIENT_ID"] == ""
+        assert env["SERVICE_CLIENT_SECRET"] == ""
+
+    def test_standalone_unready_authz_public_info_relation_waits_and_runs_migration(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        oauth_relation: testing.Relation,
+        mocked_is_running: MagicMock,
+        mocker: MockerFixture,
+    ) -> None:
+        mocked_is_running.return_value = False
+        mocker.patch("charm.migration_is_ready", return_value=False)
+        migrate_up_mock = mocker.patch("charm.CommandLine.migrate_up")
+        mock_stop = mocker.patch("ops.model.Container.stop")
+        unready_authz_rel = testing.Relation(
+            endpoint=AUTHORIZATION_SERVICE_PUBLIC_INFO_INTEGRATION_NAME,
+            interface="authorization_service_public_info",
+            remote_app_name="authorization-service-listener",
+            remote_app_data={},
+        )
+        client_secret = testing.Secret(
+            id="tenant-service-client-secret",
+            tracked_content={"secret": "supersecret"},
+            latest_content={"secret": "supersecret"},
+        )
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                oauth_relation,
+                unready_authz_rel,
+            ],
+            secrets=[client_secret, api_token_secret],
+        )
+
+        state_out = context.run(context.on.relation_created(unready_authz_rel), state)
+
+        migrate_up_mock.assert_called_once()
+        mock_stop.assert_called_once_with(WORKLOAD_CONTAINER)
+        assert state_out.unit_status == testing.WaitingStatus(
+            f"Waiting for {AUTHORIZATION_SERVICE_PUBLIC_INFO_INTEGRATION_NAME}"
+        )
+        assert "tenant-service" not in state_out.get_container(WORKLOAD_CONTAINER).layers
+
+    def test_standalone_missing_oauth_relation_blocks_and_stops_service(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        authz_public_info_relation: testing.Relation,
+        mocker: MockerFixture,
+    ) -> None:
+        mock_stop = mocker.patch("ops.model.Container.stop")
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                authz_public_info_relation,
+            ],
+            secrets=[api_token_secret],
+        )
+
+        state_out = context.run(
+            context.on.pebble_ready(state.get_container(WORKLOAD_CONTAINER)), state
+        )
+
+        mock_stop.assert_called_once_with(WORKLOAD_CONTAINER)
+        assert state_out.unit_status == testing.BlockedStatus(
+            f"Missing integration {OAUTH_INTEGRATION_NAME}"
+        )
+        assert "tenant-service" not in state_out.get_container(WORKLOAD_CONTAINER).layers
+
+    def test_standalone_unready_oauth_relation_waits(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        authz_public_info_relation: testing.Relation,
+        mocked_is_running: MagicMock,
+    ) -> None:
+        mocked_is_running.return_value = False
+        unready_oauth_rel = testing.Relation(
+            endpoint=OAUTH_INTEGRATION_NAME,
+            interface="oauth",
+            remote_app_name="hydra",
+            remote_app_data={},
+        )
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                authz_public_info_relation,
+                unready_oauth_rel,
+            ],
+            secrets=[api_token_secret],
+        )
+
+        state_out = context.run(
+            context.on.pebble_ready(state.get_container(WORKLOAD_CONTAINER)), state
+        )
+
+        assert state_out.unit_status == testing.WaitingStatus(
+            f"Waiting for {OAUTH_INTEGRATION_NAME} integration"
+        )
+        assert "tenant-service" not in state_out.get_container(WORKLOAD_CONTAINER).layers
+
+    def test_authz_public_info_events_trigger_holistic_handler(
+        self,
+        context: testing.Context,
+        mocked_charm_holistic_handler: MagicMock,
+        authz_public_info_relation: testing.Relation,
+    ) -> None:
+        state = create_state(relations=[authz_public_info_relation])
+
+        context.run(context.on.relation_created(authz_public_info_relation), state)
+        assert mocked_charm_holistic_handler.call_count == 1
+
+        context.run(context.on.relation_changed(authz_public_info_relation), state)
+        assert mocked_charm_holistic_handler.call_count == 2
+
+        context.run(context.on.relation_broken(authz_public_info_relation), state)
+        assert mocked_charm_holistic_handler.call_count == 3
+
+    def test_standalone_oauth_relation_broken_stops_workload_service(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        authz_public_info_relation: testing.Relation,
+        oauth_relation: testing.Relation,
+        mocker: MockerFixture,
+    ) -> None:
+        mock_stop = mocker.patch("ops.model.Container.stop")
+        mock_plan = mocker.patch("charm.PebbleService.plan")
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                authz_public_info_relation,
+                oauth_relation,
+            ],
+            secrets=[api_token_secret],
+        )
+
+        state_out = context.run(context.on.relation_broken(oauth_relation), state)
+        mock_stop.assert_called_once_with(WORKLOAD_CONTAINER)
+        mock_plan.assert_not_called()
+        assert state_out.unit_status == testing.BlockedStatus(
+            f"Missing integration {OAUTH_INTEGRATION_NAME}"
+        )
+
+    def test_authz_public_info_relation_broken_switches_to_noop_mode(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        authz_public_info_relation: testing.Relation,
+        oauth_relation: testing.Relation,
+        mocker: MockerFixture,
+    ) -> None:
+        mock_stop = mocker.patch("ops.model.Container.stop")
+        client_secret = testing.Secret(
+            id="tenant-service-client-secret",
+            tracked_content={"secret": "supersecret"},
+            latest_content={"secret": "supersecret"},
+        )
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                authz_public_info_relation,
+                oauth_relation,
+            ],
+            secrets=[client_secret, api_token_secret],
+        )
+
+        state_out = context.run(context.on.relation_broken(authz_public_info_relation), state)
+        mock_stop.assert_not_called()
+        assert state_out.unit_status == testing.ActiveStatus()
+        env = (
+            state_out
+            .get_container(WORKLOAD_CONTAINER)
+            .layers["tenant-service"]
+            .services["tenant-service"]
+            .environment
+        )
+        assert env["PERMISSIONS_PUBLISHING_MODE"] == "noop"
+        assert env["AUTHORIZATION_SERVICE_GRPC_ADDRESS"] == ""
+        assert env["SERVICE_TOKEN_URL"] == ""
+        assert env["SERVICE_CLIENT_ID"] == ""
+        assert env["SERVICE_CLIENT_SECRET"] == ""
+
+    def test_noop_oauth_relation_broken_does_not_stop_workload_service(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        oauth_relation: testing.Relation,
+        mocker: MockerFixture,
+    ) -> None:
+        mock_stop = mocker.patch("ops.model.Container.stop")
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                oauth_relation,
+            ],
+            secrets=[api_token_secret],
+        )
+
+        state_out = context.run(context.on.relation_broken(oauth_relation), state)
+        mock_stop.assert_not_called()
+        assert state_out.unit_status == testing.ActiveStatus()

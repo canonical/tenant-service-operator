@@ -1,0 +1,14 @@
+schema: spec-driven
+
+context: |
+  This is a Kubernetes-native Charmed Operator (tenant-service-operator) written in Python 3.10+ using the Ops SDK.
+  It manages the Canonical Identity Platform Tenant Service workload (multi-tenancy orchestrator, Hydra/Kratos webhooks, and permission event publishing).
+
+  Tech stack: Python Ops SDK, Pebble sidecar container manager, Juju 3.x Secrets, Terraform.
+  Workload specifications: Exposes HTTP on port 8080 (REST API, webhooks, metrics, status) and gRPC on port 50051.
+
+  Code conventions & Architectural constraints:
+  - File headers: Copyright Canonical Ltd. / See LICENSE file for licensing details.
+  - Centralized Reconciliation: Uses `_on_holistic_handler` / `_holistic_handler` across lifecycle and relation events.
+  - Status Management: Uses `_on_collect_status` (`ops.CollectStatusEvent`) to evaluate and report unit status.
+  - Container Execution: Workload configuration is rendered into the Pebble layer via `EnvVarConvertible` data sources.

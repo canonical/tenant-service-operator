@@ -46,8 +46,15 @@ See `internal/config/specs.go` in the tenant-service repo for the full list.
 - `AUTHENTICATION_ENABLED`, `AUTHENTICATION_ISSUER`, `AUTHENTICATION_JWKS_URL`,
   `AUTHENTICATION_ALLOWED_SUBJECTS`, `AUTHENTICATION_REQUIRED_SCOPE`
 
+**From OAuth integration (when `authorization-service-public-info` is integrated):**
+- `SERVICE_TOKEN_URL`, `SERVICE_CLIENT_ID`, `SERVICE_CLIENT_SECRET`
+
 **From Kratos integration:**
 - `KRATOS_ADMIN_URL`
+
+**From authorization-service-public-info integration:**
+- `PERMISSIONS_PUBLISHING_MODE` (`"standalone"` when integrated, `"noop"` otherwise),
+  `AUTHORIZATION_SERVICE_GRPC_ADDRESS`
 
 **From charm config:**
 - `LOG_LEVEL`, `PORT`, `GRPC_PORT`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`,
@@ -69,6 +76,7 @@ src/
 │                     # KratosInfoIntegration,
 │                     # KratosRegistrationWebhookIntegration,
 │                     # HydraTokenHookIntegration, OAuthIntegration,
+│                     # AuthorizationServicePublicInfoData,
 │                     # InternalIngressData, TLSCertificates, PeerData
 ├── constants.py      # All string constants, integration names, ports
 ├── env_vars.py       # DEFAULT_CONTAINER_ENV, EnvVarConvertible protocol
@@ -91,9 +99,11 @@ Sources                          Orchestration              Sinks
 ─────────────────────           ──────────────             ─────────────────
 CharmConfig (configs.py)    ──→                        ──→ Pebble Layer (env vars)
 DatabaseConfig              ──→                        ──→
-TracingData                 ──→  charm.py               ──→
+TracingData                 ──→  charm.py              ──→
 KratosInfoIntegration       ──→  _holistic_handler()   ──→
 OAuthIntegration            ──→                        ──→
+AuthorizationServicePublic  ──→                        ──→
+  InfoData
 Secrets                     ──→                        ──→ Relation Databags
                                                            (kratos-registration-webhook,
                                                             kratos-login-webhook)
@@ -113,6 +123,7 @@ Secrets                     ──→                        ──→ Relation 
 | Relation Name | Interface | Direction | Library | Purpose |
 |---------------|-----------|-----------|---------|---------|
 | `oauth` | `oauth` | requires | `charms.hydra.v0.oauth` | Receive OAuth2/OIDC provider info and client credentials |
+| `authorization-service-public-info` | `authorization_service_public_info` | requires | `authorization_service_public_info` | Receive the Authorization Service Listener gRPC address (`AUTHORIZATION_SERVICE_GRPC_ADDRESS`, scheme-free `host:port`) to enable `"standalone"` permission event publishing (`PERMISSIONS_PUBLISHING_MODE="standalone"`); requires the `oauth` integration (cannot be combined with manual `authn_issuer` / `authn_jwks_url` config) |
 | `logging` | `loki_push_api` | requires | `charms.loki_k8s.v1.loki_push_api` | Forward logs to Loki |
 | `tracing` | `tracing` | requires | `charms.tempo_coordinator_k8s.v0.tracing` | Send traces to Tempo |
 | `internal-route` | `traefik_route` | requires | `charms.traefik_k8s.v0.traefik_route` | Cross-cluster internal ingress |
@@ -149,6 +160,7 @@ Secrets                     ──→                        ──→ Relation 
   tracing ◄─────────────────┤──────────► kratos-login-webhook (NEW)
   internal-route ◄──────────┤
   receive-ca-cert ◄─────────┤
+  authorization-service-public-info ◄─┤
                             │
                     peers: tenant-service
 ```
@@ -231,7 +243,8 @@ Executed in order; each returns `bool`. Short-circuit on failure:
 4. `_ensure_tenant_service_info` — Publish HTTP/gRPC URLs and the required scope (`authn_allowed_scope`) via `tenant-service-info` relation
 5. `_ensure_internal_ingress` — Submit Traefik route config
 6. `_ensure_database_migration` — Run `tenant-service migrate up` (leader only)
-7. `_ensure_tls` — Sync CA certificates to workload container
+7. `_ensure_standalone_mode` — When `authorization-service-public-info` is integrated (`"standalone"` mode), ensure `authorization-service-public-info` and `oauth` relations have ready data before planning Pebble (stopping the workload service if prerequisites are missing)
+8. `_ensure_tls` — Sync CA certificates to workload container
 
 ### Final Step
 
@@ -253,6 +266,9 @@ Status is reported via `_on_collect_status` (Juju `collect-unit-status` hook):
 | Migration pending (non-leader) | `WaitingStatus("Waiting for leader unit to run the migration")` |
 | Migration check failed | `BlockedStatus("Migration check failed: ...")` |
 | Invalid authentication config | `BlockedStatus("Invalid authentication configuration")` |
+| Unready `authorization-service-public-info` (when integrated) | `WaitingStatus("Waiting for authorization-service-public-info")` |
+| Missing `oauth` (when `authorization-service-public-info` is integrated) | `BlockedStatus("Missing integration oauth")` |
+| Unready `oauth` (when `authorization-service-public-info` is integrated) | `WaitingStatus("Waiting for oauth integration")` |
 | Resource patch failed | from `KubernetesComputeResourcesPatch.get_status()` |
 | All good | `ActiveStatus()` |
 
@@ -286,6 +302,7 @@ Environment variables are composed from multiple `EnvVarConvertible` sources:
 - `CharmConfig`
 - `OAuthProviderData`
 - `KratosInfoData` (new — provides `KRATOS_ADMIN_URL`)
+- `AuthorizationServicePublicInfoData` (when `authorization-service-public-info` is integrated — provides `PERMISSIONS_PUBLISHING_MODE="standalone"`, `AUTHORIZATION_SERVICE_GRPC_ADDRESS`, `SERVICE_TOKEN_URL`, `SERVICE_CLIENT_ID`, and `SERVICE_CLIENT_SECRET`)
 
 ## 11. gRPC Exposure
 
@@ -320,6 +337,9 @@ juju integrate tenant-service:kratos-registration-webhook kratos:kratos-registra
 
 # Hydra (OAuth)
 juju integrate tenant-service:oauth hydra
+
+# Authorization Service Listener (enables standalone permission publishing)
+juju integrate tenant-service:authorization-service-public-info authorization-service-listener:authorization-service-public-info
 
 # Observability
 juju integrate tenant-service:logging loki
@@ -389,3 +409,7 @@ topologies are supported:
   Only `tenant_id` is injected; `groups` enrichment is not available.
 
 See [ADR-0002](../adr/0002-hydra-token-hook-reuse.md) and [ADR-0007](../adr/0007-remove-hydra-token-hook.md).
+
+### Standalone Permission Publishing — Listener Token Verification Dependency
+
+In `standalone` mode (`authorization-service-public-info` integrated), `tenant-service` authenticates outgoing `PermissionIngestionService/IngestPermissionUpdate` gRPC calls using OAuth2 `client_credentials` tokens issued by Hydra (`oauth` relation). End-to-end token verification on the listener depends on [canonical/authorization-service-listener-operator#9](https://github.com/canonical/authorization-service-listener-operator/issues/9) so `authorization-service-listener` verifies incoming bearer tokens against Hydra's JWKS rather than `sts-info`.
