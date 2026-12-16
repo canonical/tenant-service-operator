@@ -5,7 +5,7 @@
 
 from typing import Mapping, Protocol, TypeAlias, Union
 
-from constants import GRPC_PORT, PORT
+from constants import GRPC_PORT, NOOP_PUBLISHING_MODE, PORT
 
 EnvVars: TypeAlias = Mapping[str, Union[str, bool]]
 
@@ -20,6 +20,7 @@ DEFAULT_CONTAINER_ENV = {
     "KRATOS_ADMIN_URL": "",
     "INVITATION_LIFETIME": "24h",
     "AUTHENTICATION_ENABLED": False,
+    "PERMISSIONS_PUBLISHING_MODE": NOOP_PUBLISHING_MODE,
 }
 
 

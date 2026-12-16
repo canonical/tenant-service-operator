@@ -7,6 +7,7 @@ version = "0.0.0"
 description = "Tenant Service Operator charm"
 requires-python = ">=3.10"
 dependencies = [
+    "authorization-service-listener-info @ git+https://github.com/canonical/authorization-service-listener-operator@2e553c75c76672c28b086d69984006e6dbc2787a#subdirectory=interfaces/authorization_service_listener_info",
     "ops~=3.0",
     "cosl~=1.12.1",
     "jinja2",

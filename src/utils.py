@@ -8,11 +8,13 @@ from collections.abc import Callable
 from functools import wraps
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from ops import ActiveStatus, BlockedStatus, StatusBase
+from ops import ActiveStatus, BlockedStatus, StatusBase, WaitingStatus
 
 from constants import (
     DATABASE_INTEGRATION_NAME,
     KRATOS_INFO_INTEGRATION_NAME,
+    OAUTH_INTEGRATION_NAME,
+    PERMISSION_INGESTION_INTEGRATION_NAME,
     WORKLOAD_CONTAINER,
 )
 from exceptions import MigrationCheckError
@@ -49,6 +51,10 @@ def integration_existence(integration_name: str) -> Condition:
 
 database_integration_exists = integration_existence(DATABASE_INTEGRATION_NAME)
 kratos_info_integration_exists = integration_existence(KRATOS_INFO_INTEGRATION_NAME)
+oauth_integration_exists = integration_existence(OAUTH_INTEGRATION_NAME)
+permission_ingestion_integration_exists = integration_existence(
+    PERMISSION_INGESTION_INTEGRATION_NAME
+)
 
 
 def container_connectivity(charm: "TenantServiceOperatorCharm") -> bool:
@@ -74,6 +80,9 @@ def authentication_config_status(charm: "TenantServiceOperatorCharm") -> StatusB
     oauth_config = charm._config.get_oauth_config()
     oauth_relation_ready = charm.oauth_integration.is_ready()
 
+    if oauth_relation_ready and not charm.oauth_integration.has_provider_info():
+        return WaitingStatus(f"Waiting for {OAUTH_INTEGRATION_NAME} integration")
+
     if oauth_relation_ready and (
         oauth_config.get("authn_issuer") or oauth_config.get("authn_jwks_url")
     ):
@@ -95,6 +104,28 @@ def authentication_config_is_valid(charm: "TenantServiceOperatorCharm") -> bool:
     """Check if the authentication configuration is valid."""
     status = authentication_config_status(charm)
     return isinstance(status, ActiveStatus)
+
+
+def standalone_mode_status(charm: "TenantServiceOperatorCharm") -> StatusBase:
+    """Evaluate standalone permission publishing prerequisites and return the status."""
+    if not permission_ingestion_integration_exists(charm):
+        return ActiveStatus()
+
+    if not oauth_integration_exists(charm):
+        return BlockedStatus(f"Missing integration {OAUTH_INTEGRATION_NAME}")
+
+    if not charm.permission_ingestion_requirer.is_ready():
+        return WaitingStatus(f"Waiting for {PERMISSION_INGESTION_INTEGRATION_NAME}")
+
+    if not charm.oauth_integration.get_service_credentials().is_ready:
+        return WaitingStatus(f"Waiting for {OAUTH_INTEGRATION_NAME} integration")
+
+    return ActiveStatus()
+
+
+def standalone_mode_is_ready(charm: "TenantServiceOperatorCharm") -> bool:
+    """Check if standalone permission publishing prerequisites are satisfied."""
+    return isinstance(standalone_mode_status(charm), ActiveStatus)
 
 
 NOOP_CONDITIONS: tuple[Condition, ...] = (
