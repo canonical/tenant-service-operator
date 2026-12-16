@@ -123,6 +123,7 @@ class TestTenantCommands:
         assert "tenant" in call_args
         assert "create" in call_args
         assert "test" in call_args
+        assert "--skip-membership" in call_args
 
     def test_create_tenant_with_token(self, cli: CommandLine, mocked_container: MagicMock) -> None:
         process = MagicMock()
