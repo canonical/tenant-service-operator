@@ -512,19 +512,34 @@ class TestCollectStatusEvent:
 
         assert state_out.unit_status == testing.WaitingStatus("Waiting for sts-info data")
 
+    @pytest.mark.parametrize(
+        "oauth_relations, status",
+        [
+            pytest.param(
+                [],
+                testing.ActiveStatus("Ignoring sts-info integration: authentication is disabled"),
+                id="authentication is disabled",
+            ),
+            pytest.param(
+                [testing.Relation(endpoint=OAUTH_INTEGRATION_NAME, interface="oauth")],
+                testing.ActiveStatus(),
+                id="the oauth client is not created yet",
+            ),
+        ],
+    )
     def test_status_when_sts_info_without_authentication(
         self,
         context: testing.Context,
         all_satisfied_conditions: MagicMock,
         sts_info_relation: testing.Relation,
+        oauth_relations: list[testing.Relation],
+        status: StatusBase,
     ) -> None:
-        state = create_state(relations=[sts_info_relation])
+        state = create_state(relations=[sts_info_relation, *oauth_relations])
 
         state_out = context.run(context.on.collect_unit_status(), state)
 
-        assert state_out.unit_status == testing.ActiveStatus(
-            "Ignoring sts-info integration: authentication is disabled"
-        )
+        assert state_out.unit_status == status
 
     @pytest.mark.parametrize(
         "condition, condition_value, status, message, leader",
@@ -767,6 +782,10 @@ class TestStsInfoEvents:
     ) -> None:
         state = create_state(
             relations=[database_relation, peer_relation, kratos_info_relation, sts_info_relation],
+            config={
+                "authn_issuer": "https://hydra.example.com",
+                "authn_jwks_url": "https://hydra.example.com/.well-known/jwks.json",
+            },
             secrets=[api_token_secret],
         )
 
@@ -774,6 +793,8 @@ class TestStsInfoEvents:
 
         layer = state_out.get_container("tenant-service").layers["tenant-service"]
         env = layer.services.get("tenant-service").environment
+        assert env["AUTHENTICATION_ISSUER"] == "https://hydra.example.com"
+        assert env["AUTHENTICATION_JWKS_URL"] == "https://hydra.example.com/.well-known/jwks.json"
         assert env["AUTHENTICATION_HTTP_JWKS_URL"] == "http://sts:8080/.well-known/jwks.json"
 
     def test_on_sts_info_broken(

@@ -100,7 +100,7 @@ def authentication_config_status(charm: "TenantServiceOperatorCharm") -> StatusB
         return BlockedStatus("Invalid authentication configuration")
 
     if (
-        not oauth_relation_ready
+        not oauth_integration_exists(charm)
         and not oauth_config.get("authn_issuer")
         and sts_info_integration_exists(charm)
     ):
