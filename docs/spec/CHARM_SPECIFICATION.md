@@ -46,8 +46,15 @@ See `internal/config/specs.go` in the tenant-service repo for the full list.
 - `AUTHENTICATION_ENABLED`, `AUTHENTICATION_ISSUER`, `AUTHENTICATION_JWKS_URL`,
   `AUTHENTICATION_ALLOWED_SUBJECTS`, `AUTHENTICATION_REQUIRED_SCOPE`
 
+**From OAuth integration (when `permission-ingestion` is integrated):**
+- `SERVICE_TOKEN_URL`, `SERVICE_CLIENT_ID`, `SERVICE_CLIENT_SECRET`
+
 **From Kratos integration:**
 - `KRATOS_ADMIN_URL`
+
+**From permission-ingestion integration:**
+- `PERMISSIONS_PUBLISHING_MODE` (`"standalone"` when integrated, `"noop"` otherwise),
+  `AUTHORIZATION_SERVICE_GRPC_ADDRESS`
 
 **From charm config:**
 - `LOG_LEVEL`, `PORT`, `GRPC_PORT`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`,
@@ -69,6 +76,7 @@ src/
 │                     # KratosInfoIntegration,
 │                     # KratosRegistrationWebhookIntegration,
 │                     # HydraTokenHookIntegration, OAuthIntegration,
+│                     # PermissionIngestionData,
 │                     # InternalIngressData, TLSCertificates, PeerData
 ├── constants.py      # All string constants, integration names, ports
 ├── env_vars.py       # DEFAULT_CONTAINER_ENV, EnvVarConvertible protocol
@@ -91,9 +99,10 @@ Sources                          Orchestration              Sinks
 ─────────────────────           ──────────────             ─────────────────
 CharmConfig (configs.py)    ──→                        ──→ Pebble Layer (env vars)
 DatabaseConfig              ──→                        ──→
-TracingData                 ──→  charm.py               ──→
+TracingData                 ──→  charm.py              ──→
 KratosInfoIntegration       ──→  _holistic_handler()   ──→
 OAuthIntegration            ──→                        ──→
+PermissionIngestionData     ──→                        ──→
 Secrets                     ──→                        ──→ Relation Databags
                                                            (kratos-registration-webhook,
                                                             kratos-login-webhook)
@@ -113,6 +122,7 @@ Secrets                     ──→                        ──→ Relation 
 | Relation Name | Interface | Direction | Library | Purpose |
 |---------------|-----------|-----------|---------|---------|
 | `oauth` | `oauth` | requires | `charms.hydra.v0.oauth` | Receive OAuth2/OIDC provider info and client credentials |
+| `permission-ingestion` | `authorization_service_listener_info` | requires | `authorization_service_listener_info` | Receive the Authorization Service Listener gRPC address (`AUTHORIZATION_SERVICE_GRPC_ADDRESS`, scheme-free `host:port`) to enable `"standalone"` permission event publishing (`PERMISSIONS_PUBLISHING_MODE="standalone"`) and advertise this charm's OAuth2 `client_id`; requires the `oauth` integration (which overrides manual `authn_issuer` / `authn_jwks_url` config) |
 | `logging` | `loki_push_api` | requires | `charms.loki_k8s.v1.loki_push_api` | Forward logs to Loki |
 | `tracing` | `tracing` | requires | `charms.tempo_coordinator_k8s.v0.tracing` | Send traces to Tempo |
 | `internal-route` | `traefik_route` | requires | `charms.traefik_k8s.v0.traefik_route` | Cross-cluster internal ingress |
@@ -149,6 +159,7 @@ Secrets                     ──→                        ──→ Relation 
   tracing ◄─────────────────┤──────────► kratos-login-webhook (NEW)
   internal-route ◄──────────┤
   receive-ca-cert ◄─────────┤
+  permission-ingestion ◄────┤
                             │
                     peers: tenant-service
 ```
@@ -226,12 +237,15 @@ If any of these return `False`, the handler returns early without action:
 Executed in order; each returns `bool`. Short-circuit on failure:
 
 1. `_ensure_secrets` — Create API token secret if leader
-2. `_ensure_kratos_registration_webhook` — Push webhook URL + token to Kratos via `kratos-registration-webhook` relation
-3. `_ensure_kratos_login_webhook` — Push webhook URL + token to Kratos via `kratos-login-webhook` relation (NEW)
-4. `_ensure_tenant_service_info` — Publish HTTP/gRPC URLs and the required scope (`authn_allowed_scope`) via `tenant-service-info` relation
-5. `_ensure_internal_ingress` — Submit Traefik route config
-6. `_ensure_database_migration` — Run `tenant-service migrate up` (leader only)
-7. `_ensure_tls` — Sync CA certificates to workload container
+2. `_ensure_hydra_relation` — Push token hook URL + token to Hydra via `hydra-token-hook` relation
+3. `_ensure_kratos_registration_webhook` — Push webhook URL + token to Kratos via `kratos-registration-webhook` relation
+4. `_ensure_kratos_login_webhook` — Push webhook URL + token to Kratos via `kratos-login-webhook` relation
+5. `_ensure_tenant_service_info` — Publish HTTP/gRPC URLs and the required scope (`authn_allowed_scope`) via `tenant-service-info` relation
+6. `_ensure_internal_ingress` — Submit Traefik route config
+7. `_ensure_database_migration` — Run `tenant-service migrate up` (leader only)
+8. `_ensure_tls` — Sync CA certificates to workload container
+
+Before `NOOP_CONDITIONS`, the leader also runs `_sync_permission_ingestion_client_id` to publish or clear the OAuth2 `client_id` on `permission-ingestion`. When `permission-ingestion` is integrated but standalone prerequisites (`permission-ingestion` and `oauth`) are not ready, `_pebble_layer` omits `PermissionIngestionData` so the workload plans in `"noop"` mode while `_on_collect_status` reports `BlockedStatus` or `WaitingStatus`.
 
 ### Final Step
 
@@ -253,6 +267,10 @@ Status is reported via `_on_collect_status` (Juju `collect-unit-status` hook):
 | Migration pending (non-leader) | `WaitingStatus("Waiting for leader unit to run the migration")` |
 | Migration check failed | `BlockedStatus("Migration check failed: ...")` |
 | Invalid authentication config | `BlockedStatus("Invalid authentication configuration")` |
+| Unready `oauth` (client created, provider info/secret unavailable) | `WaitingStatus("Waiting for oauth integration")` |
+| Missing `oauth` (when `permission-ingestion` is integrated) | `BlockedStatus("Missing integration oauth")` |
+| Unready `permission-ingestion` (when integrated) | `WaitingStatus("Waiting for permission-ingestion")` |
+| Workload service not running (evaluated after integration & migration statuses) | `WaitingStatus("Waiting for the service to start")` |
 | Resource patch failed | from `KubernetesComputeResourcesPatch.get_status()` |
 | All good | `ActiveStatus()` |
 
@@ -286,6 +304,7 @@ Environment variables are composed from multiple `EnvVarConvertible` sources:
 - `CharmConfig`
 - `OAuthProviderData`
 - `KratosInfoData` (new — provides `KRATOS_ADMIN_URL`)
+- `PermissionIngestionData` (when `permission-ingestion` is integrated — provides `PERMISSIONS_PUBLISHING_MODE="standalone"`, `AUTHORIZATION_SERVICE_GRPC_ADDRESS`, `SERVICE_TOKEN_URL`, `SERVICE_CLIENT_ID`, and `SERVICE_CLIENT_SECRET`)
 
 ## 11. gRPC Exposure
 
@@ -320,6 +339,9 @@ juju integrate tenant-service:kratos-registration-webhook kratos:kratos-registra
 
 # Hydra (OAuth)
 juju integrate tenant-service:oauth hydra
+
+# Authorization Service Listener (enables standalone permission publishing)
+juju integrate tenant-service:permission-ingestion authorization-service-listener:authorization-service-listener-info
 
 # Observability
 juju integrate tenant-service:logging loki
@@ -389,3 +411,7 @@ topologies are supported:
   Only `tenant_id` is injected; `groups` enrichment is not available.
 
 See [ADR-0002](../adr/0002-hydra-token-hook-reuse.md) and [ADR-0007](../adr/0007-remove-hydra-token-hook.md).
+
+### Standalone Permission Publishing — Listener Token Verification Dependency
+
+In `standalone` mode (`permission-ingestion` integrated), `tenant-service` authenticates outgoing `PermissionIngestionService/IngestPermissionUpdate` gRPC calls using OAuth2 `client_credentials` tokens issued by Hydra (`oauth` relation) over cluster-internal plaintext gRPC (`AUTHORIZATION_SERVICE_TLS_ENABLED=false`). On the listener side, [canonical/authorization-service-listener-operator#8](https://github.com/canonical/authorization-service-listener-operator/pull/8) (providing `authorization_service_listener_info`) and [canonical/authorization-service-listener-operator#10](https://github.com/canonical/authorization-service-listener-operator/pull/10) (closing [#9](https://github.com/canonical/authorization-service-listener-operator/issues/9), verifying Hydra JWKS rather than `sts-info`) are merged; enforcing the known-client (`sub == client_id`) allow-list in `cmd/listen.go` is tracked in [canonical/authorization-service#176](https://github.com/canonical/authorization-service/issues/176).
