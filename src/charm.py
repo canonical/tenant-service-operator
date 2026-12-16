@@ -12,6 +12,9 @@ from secrets import token_hex
 
 import ops
 import requests
+from authorization_service_listener_info import (
+    AuthorizationServiceListenerInfoRequirer,
+)
 from charms.certificate_transfer_interface.v1.certificate_transfer import (
     CertificateTransferRequires,
 )
@@ -34,6 +37,7 @@ from charms.prometheus_k8s.v0.prometheus_scrape import MetricsEndpointProvider
 from charms.tempo_coordinator_k8s.v0.tracing import TracingEndpointRequirer
 from charms.tenant_service.v0.tenant_service_info import TenantServiceInfoProvider
 from charms.traefik_k8s.v0.traefik_route import TraefikRouteRequirer
+from pydantic import ValidationError
 
 from cli import CommandLine
 from clients import HTTPClient
@@ -55,11 +59,13 @@ from constants import (
     OAUTH_INTEGRATION_NAME,
     PEBBLE_READY_CHECK_NAME,
     PEER_INTEGRATION_NAME,
+    PERMISSION_INGESTION_INTEGRATION_NAME,
     PORT,
     PROMETHEUS_SCRAPE_INTEGRATION_NAME,
     TEMPO_TRACING_INTEGRATION_NAME,
     WORKLOAD_CONTAINER,
 )
+from env_vars import EnvVarConvertible
 from exceptions import (
     CharmError,
     MigrationCheckError,
@@ -75,6 +81,7 @@ from integrations import (
     KratosRegistrationWebhookIntegration,
     OAuthIntegration,
     PeerData,
+    PermissionIngestionData,
     TenantServiceInfoIntegration,
     TLSCertificates,
     TracingData,
@@ -89,6 +96,10 @@ from utils import (
     database_resource_is_created,
     kratos_info_integration_exists,
     migration_is_ready,
+    oauth_integration_exists,
+    permission_ingestion_integration_exists,
+    standalone_mode_is_ready,
+    standalone_mode_status,
 )
 
 logger = logging.getLogger(__name__)
@@ -110,6 +121,10 @@ class TenantServiceOperatorCharm(ops.CharmBase):
 
         self.oauth_requirer = OAuthRequirer(self, relation_name=OAUTH_INTEGRATION_NAME)
         self.oauth_integration = OAuthIntegration(self.oauth_requirer)
+
+        self.permission_ingestion_requirer = AuthorizationServiceListenerInfoRequirer(
+            self, relation_name=PERMISSION_INGESTION_INTEGRATION_NAME
+        )
 
         self.hydra_token_hook = HydraHookProvider(self)
         self.hydra_token_hook_integration = HydraHookIntegration(self.hydra_token_hook)
@@ -232,6 +247,20 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             self._on_holistic_handler,
         )
 
+        # Permission ingestion relation
+        self.framework.observe(
+            self.on[PERMISSION_INGESTION_INTEGRATION_NAME].relation_created,
+            self._on_holistic_handler,
+        )
+        self.framework.observe(
+            self.permission_ingestion_requirer.on.authorization_service_listener_info_changed,
+            self._on_holistic_handler,
+        )
+        self.framework.observe(
+            self.permission_ingestion_requirer.on.authorization_service_listener_info_removed,
+            self._on_holistic_handler,
+        )
+
         # Certificate transfer relation
         self.framework.observe(
             self.certificate_transfer_requirer.on.certificate_set_updated,
@@ -316,14 +345,23 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             issuer=oauth_config.get("authn_issuer") or "",
         )
 
-        return self._pebble_service.render_pebble_layer(
+        sources: list[EnvVarConvertible] = [
             TracingData.load(self.tracing_requirer),
             self._cached_database_config,
             self._secrets,
             self._config,
             oauth_provider_data,
             KratosInfoData.load(self.model, KRATOS_INFO_INTEGRATION_NAME),
-        )
+        ]
+        if permission_ingestion_integration_exists(self) and standalone_mode_is_ready(self):
+            sources.append(
+                PermissionIngestionData.load(
+                    self.permission_ingestion_requirer,
+                    self.oauth_integration.get_service_credentials(),
+                )
+            )
+
+        return self._pebble_service.render_pebble_layer(*sources)
 
     @property
     def _hydra_hook_url(self) -> str:
@@ -499,6 +537,24 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             return False
         return True
 
+    def _sync_permission_ingestion_client_id(self) -> None:
+        """Publish or clear this charm's OAuth2 client_id on permission-ingestion."""
+        if not self.unit.is_leader() or not permission_ingestion_integration_exists(self):
+            return
+
+        if not oauth_integration_exists(self) or not self.oauth_integration.is_ready():
+            self.permission_ingestion_requirer.clear_relation_app_data()
+            return
+
+        credentials = self.oauth_integration.get_service_credentials()
+        if credentials.client_id:
+            try:
+                self.permission_ingestion_requirer.update_relation_app_data(
+                    client_id=credentials.client_id
+                )
+            except ValidationError as exc:
+                logger.warning("Failed to publish client_id to permission-ingestion: %s", exc)
+
     def _on_holistic_handler(self, event: ops.EventBase) -> None:
         """Entry point for the centralized reconciliation handler.
 
@@ -510,6 +566,7 @@ class TenantServiceOperatorCharm(ops.CharmBase):
 
     def _holistic_handler(self, event: ops.EventBase) -> None:
         """Centralized reconciliation handler."""
+        self._sync_permission_ingestion_client_id()
         if not all(condition(self) for condition in NOOP_CONDITIONS):
             return
 
@@ -620,13 +677,13 @@ class TenantServiceOperatorCharm(ops.CharmBase):
                 )
             )
 
-        if can_connect and not self._workload_service.is_running():
-            event.add_status(ops.WaitingStatus("Waiting for the service to start"))
-
         self._collect_integration_statuses(event)
 
         if migration_status := self._get_migration_status():
             event.add_status(migration_status)
+
+        if can_connect and not self._workload_service.is_running():
+            event.add_status(ops.WaitingStatus("Waiting for the service to start"))
 
         event.add_status(self.resources_patch.get_status())
         event.add_status(ops.ActiveStatus())
@@ -644,6 +701,8 @@ class TenantServiceOperatorCharm(ops.CharmBase):
                 ops.BlockedStatus(f"Missing integration {KRATOS_INFO_INTEGRATION_NAME}")
             )
 
+        event.add_status(standalone_mode_status(self))
+
     # Actions
 
     def _get_management_token(self) -> str | None:
@@ -654,16 +713,16 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             otherwise None.  Callers that pass None to the CLI proceed without
             authentication.
         """
-        provider_info = self.oauth_requirer.get_provider_info()
-        if not provider_info or not provider_info.client_id or not provider_info.client_secret:
+        credentials = self.oauth_integration.get_service_credentials()
+        if not credentials.is_ready:
             return None
         try:
             with HTTPClient(
-                token_url=provider_info.token_endpoint, **self._config.get_proxy_config()
+                token_url=credentials.token_endpoint, **self._config.get_proxy_config()
             ) as client:
                 return client.get_access_token(
-                    client_id=provider_info.client_id,
-                    client_secret=provider_info.client_secret,
+                    client_id=credentials.client_id,
+                    client_secret=credentials.client_secret,
                 )
         except (requests.RequestException, KeyError, ValueError):
             logger.warning("Failed to obtain management token")
@@ -671,23 +730,18 @@ class TenantServiceOperatorCharm(ops.CharmBase):
 
     def _on_get_access_token_action(self, event: ops.ActionEvent) -> None:
         """Handle the get-access-token action."""
-        if (
-            not (provider_info := self.oauth_requirer.get_provider_info())
-            or provider_info.client_id is None
-            or provider_info.client_secret is None
-        ):
+        credentials = self.oauth_integration.get_service_credentials()
+        if not credentials.is_ready:
             event.fail("OAuth integration is not ready")
             return
 
-        client_id = provider_info.client_id
-        client_secret = provider_info.client_secret
-        token_endpoint = provider_info.token_endpoint
-
         try:
-            with HTTPClient(token_url=token_endpoint, **self._config.get_proxy_config()) as client:
+            with HTTPClient(
+                token_url=credentials.token_endpoint, **self._config.get_proxy_config()
+            ) as client:
                 token = client.get_access_token(
-                    client_id=client_id,
-                    client_secret=client_secret,
+                    client_id=credentials.client_id,
+                    client_secret=credentials.client_secret,
                 )
                 event.set_results({"token": token})
         except Exception as e:

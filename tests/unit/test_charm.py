@@ -15,6 +15,8 @@ from unit.conftest import create_state
 
 from constants import (
     KRATOS_INFO_INTEGRATION_NAME,
+    OAUTH_INTEGRATION_NAME,
+    PERMISSION_INGESTION_INTEGRATION_NAME,
     WORKLOAD_CONTAINER,
 )
 from exceptions import MigrationCheckError, MigrationError
@@ -857,3 +859,854 @@ class TestSecretMissing:
         secrets = Secrets(mock_model)
         with pytest.raises(ValueError, match="API token secret is not available"):
             secrets.to_env_vars()
+
+
+class TestStandaloneMode:
+    def test_standalone_mode_happy_path(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        oauth_relation: testing.Relation,
+        permission_ingestion_relation: testing.Relation,
+    ) -> None:
+        client_secret = testing.Secret(
+            id="tenant-service-client-secret",
+            tracked_content={"secret": "supersecret"},
+            latest_content={"secret": "supersecret"},
+        )
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                oauth_relation,
+                permission_ingestion_relation,
+            ],
+            secrets=[client_secret, api_token_secret],
+        )
+
+        state_out = context.run(
+            context.on.pebble_ready(state.get_container(WORKLOAD_CONTAINER)), state
+        )
+
+        assert state_out.unit_status == testing.ActiveStatus()
+        assert state_out.get_relation(permission_ingestion_relation.id).local_app_data == {
+            "client_id": "tenant-service-client-id"
+        }
+        env = (
+            state_out
+            .get_container(WORKLOAD_CONTAINER)
+            .layers["tenant-service"]
+            .services["tenant-service"]
+            .environment
+        )
+        assert env["PERMISSIONS_PUBLISHING_MODE"] == "standalone"
+        assert env["AUTHORIZATION_SERVICE_GRPC_ADDRESS"] == "authorization-service-listener:9091"
+        assert env["SERVICE_TOKEN_URL"] == "https://hydra.example.com/oauth2/token"
+        assert env["SERVICE_CLIENT_ID"] == "tenant-service-client-id"
+        assert env["SERVICE_CLIENT_SECRET"] == "supersecret"
+
+    def test_noop_mode_omits_service_credentials_even_when_oauth_present(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        oauth_relation: testing.Relation,
+    ) -> None:
+        client_secret = testing.Secret(
+            id="tenant-service-client-secret",
+            tracked_content={"secret": "supersecret"},
+            latest_content={"secret": "supersecret"},
+        )
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                oauth_relation,
+            ],
+            secrets=[client_secret, api_token_secret],
+        )
+
+        state_out = context.run(
+            context.on.pebble_ready(state.get_container(WORKLOAD_CONTAINER)), state
+        )
+
+        assert state_out.unit_status == testing.ActiveStatus()
+        env = (
+            state_out
+            .get_container(WORKLOAD_CONTAINER)
+            .layers["tenant-service"]
+            .services["tenant-service"]
+            .environment
+        )
+        assert env["PERMISSIONS_PUBLISHING_MODE"] == "noop"
+        assert "AUTHORIZATION_SERVICE_GRPC_ADDRESS" not in env
+        assert "SERVICE_TOKEN_URL" not in env
+        assert "SERVICE_CLIENT_ID" not in env
+        assert "SERVICE_CLIENT_SECRET" not in env
+
+    def test_standalone_unready_permission_ingestion_relation_waits_and_plans_noop(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        oauth_relation: testing.Relation,
+        mocker: MockerFixture,
+    ) -> None:
+        mocker.patch("charm.migration_is_ready", return_value=False)
+        migrate_up_mock = mocker.patch("charm.CommandLine.migrate_up")
+        mock_stop = mocker.patch("ops.model.Container.stop")
+        unready_rel = testing.Relation(
+            endpoint=PERMISSION_INGESTION_INTEGRATION_NAME,
+            interface="authorization_service_listener_info",
+            remote_app_name="authorization-service-listener",
+            remote_app_data={},
+        )
+        client_secret = testing.Secret(
+            id="tenant-service-client-secret",
+            tracked_content={"secret": "supersecret"},
+            latest_content={"secret": "supersecret"},
+        )
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                oauth_relation,
+                unready_rel,
+            ],
+            secrets=[client_secret, api_token_secret],
+        )
+
+        state_out = context.run(context.on.relation_created(unready_rel), state)
+
+        migrate_up_mock.assert_called_once()
+        mock_stop.assert_not_called()
+        assert state_out.get_relation(unready_rel.id).local_app_data == {
+            "client_id": "tenant-service-client-id"
+        }
+        assert state_out.unit_status == testing.WaitingStatus(
+            f"Waiting for {PERMISSION_INGESTION_INTEGRATION_NAME}"
+        )
+        env = (
+            state_out
+            .get_container(WORKLOAD_CONTAINER)
+            .layers["tenant-service"]
+            .services["tenant-service"]
+            .environment
+        )
+        assert env["PERMISSIONS_PUBLISHING_MODE"] == "noop"
+        assert "AUTHORIZATION_SERVICE_GRPC_ADDRESS" not in env
+        assert "SERVICE_CLIENT_SECRET" not in env
+
+    def test_standalone_missing_oauth_relation_blocks_and_plans_noop(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        permission_ingestion_relation: testing.Relation,
+        mocker: MockerFixture,
+    ) -> None:
+        mock_stop = mocker.patch("ops.model.Container.stop")
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                permission_ingestion_relation,
+            ],
+            secrets=[api_token_secret],
+        )
+
+        state_out = context.run(
+            context.on.pebble_ready(state.get_container(WORKLOAD_CONTAINER)), state
+        )
+
+        mock_stop.assert_not_called()
+        assert state_out.unit_status == testing.BlockedStatus(
+            f"Missing integration {OAUTH_INTEGRATION_NAME}"
+        )
+        env = (
+            state_out
+            .get_container(WORKLOAD_CONTAINER)
+            .layers["tenant-service"]
+            .services["tenant-service"]
+            .environment
+        )
+        assert env["PERMISSIONS_PUBLISHING_MODE"] == "noop"
+        assert "AUTHORIZATION_SERVICE_GRPC_ADDRESS" not in env
+        assert "SERVICE_CLIENT_SECRET" not in env
+
+    def test_standalone_unready_oauth_relation_waits_and_plans_noop(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        permission_ingestion_relation: testing.Relation,
+        mocker: MockerFixture,
+    ) -> None:
+        mock_stop = mocker.patch("ops.model.Container.stop")
+        unready_oauth_rel = testing.Relation(
+            endpoint=OAUTH_INTEGRATION_NAME,
+            interface="oauth",
+            remote_app_name="hydra",
+            remote_app_data={},
+        )
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                permission_ingestion_relation,
+                unready_oauth_rel,
+            ],
+            secrets=[api_token_secret],
+        )
+
+        state_out = context.run(
+            context.on.pebble_ready(state.get_container(WORKLOAD_CONTAINER)), state
+        )
+
+        mock_stop.assert_not_called()
+        assert state_out.unit_status == testing.WaitingStatus(
+            f"Waiting for {OAUTH_INTEGRATION_NAME} integration"
+        )
+        env = (
+            state_out
+            .get_container(WORKLOAD_CONTAINER)
+            .layers["tenant-service"]
+            .services["tenant-service"]
+            .environment
+        )
+        assert env["PERMISSIONS_PUBLISHING_MODE"] == "noop"
+        assert "AUTHORIZATION_SERVICE_GRPC_ADDRESS" not in env
+        assert "SERVICE_CLIENT_SECRET" not in env
+
+    def test_permission_ingestion_events_trigger_holistic_handler(
+        self,
+        context: testing.Context,
+        mocked_charm_holistic_handler: MagicMock,
+        permission_ingestion_relation: testing.Relation,
+    ) -> None:
+        empty_rel = testing.Relation(
+            id=permission_ingestion_relation.id,
+            endpoint=PERMISSION_INGESTION_INTEGRATION_NAME,
+            interface="authorization_service_listener_info",
+            remote_app_name="authorization-service-listener",
+            remote_app_data={},
+        )
+        context.run(context.on.relation_created(empty_rel), create_state(relations=[empty_rel]))
+        assert mocked_charm_holistic_handler.call_count == 1
+
+        state = create_state(relations=[permission_ingestion_relation])
+        context.run(context.on.relation_changed(permission_ingestion_relation), state)
+        assert mocked_charm_holistic_handler.call_count == 2
+
+        context.run(context.on.relation_broken(permission_ingestion_relation), state)
+        assert mocked_charm_holistic_handler.call_count == 3
+
+    def test_standalone_oauth_relation_broken_falls_back_to_noop(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        permission_ingestion_relation: testing.Relation,
+        oauth_relation: testing.Relation,
+        mocker: MockerFixture,
+    ) -> None:
+        client_secret = testing.Secret(
+            id="tenant-service-client-secret",
+            tracked_content={"secret": "supersecret"},
+            latest_content={"secret": "supersecret"},
+        )
+        initial_state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                permission_ingestion_relation,
+                oauth_relation,
+            ],
+            secrets=[client_secret, api_token_secret],
+        )
+        standalone_state = context.run(
+            context.on.pebble_ready(initial_state.get_container(WORKLOAD_CONTAINER)),
+            initial_state,
+        )
+        standalone_env = (
+            standalone_state
+            .get_container(WORKLOAD_CONTAINER)
+            .layers["tenant-service"]
+            .services["tenant-service"]
+            .environment
+        )
+        assert standalone_env["PERMISSIONS_PUBLISHING_MODE"] == "standalone"
+        assert standalone_env["SERVICE_CLIENT_SECRET"] == "supersecret"
+
+        mock_stop = mocker.patch("ops.model.Container.stop")
+        state_out = context.run(
+            context.on.relation_broken(standalone_state.get_relation(oauth_relation.id)),
+            standalone_state,
+        )
+        mock_stop.assert_not_called()
+        assert state_out.get_relation(permission_ingestion_relation.id).local_app_data == {}
+        assert state_out.unit_status == testing.BlockedStatus(
+            f"Missing integration {OAUTH_INTEGRATION_NAME}"
+        )
+        env = (
+            state_out
+            .get_container(WORKLOAD_CONTAINER)
+            .layers["tenant-service"]
+            .services["tenant-service"]
+            .environment
+        )
+        assert env["PERMISSIONS_PUBLISHING_MODE"] == "noop"
+        assert "AUTHORIZATION_SERVICE_GRPC_ADDRESS" not in env
+        assert "SERVICE_TOKEN_URL" not in env
+        assert "SERVICE_CLIENT_ID" not in env
+        assert "SERVICE_CLIENT_SECRET" not in env
+
+    def test_permission_ingestion_relation_broken_switches_to_noop_mode(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        permission_ingestion_relation: testing.Relation,
+        oauth_relation: testing.Relation,
+        mocker: MockerFixture,
+    ) -> None:
+        mock_stop = mocker.patch("ops.model.Container.stop")
+        client_secret = testing.Secret(
+            id="tenant-service-client-secret",
+            tracked_content={"secret": "supersecret"},
+            latest_content={"secret": "supersecret"},
+        )
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                permission_ingestion_relation,
+                oauth_relation,
+            ],
+            secrets=[client_secret, api_token_secret],
+        )
+
+        state_out = context.run(context.on.relation_broken(permission_ingestion_relation), state)
+        mock_stop.assert_not_called()
+        assert state_out.unit_status == testing.ActiveStatus()
+        env = (
+            state_out
+            .get_container(WORKLOAD_CONTAINER)
+            .layers["tenant-service"]
+            .services["tenant-service"]
+            .environment
+        )
+        assert env["PERMISSIONS_PUBLISHING_MODE"] == "noop"
+        assert "AUTHORIZATION_SERVICE_GRPC_ADDRESS" not in env
+        assert "SERVICE_TOKEN_URL" not in env
+        assert "SERVICE_CLIENT_ID" not in env
+        assert "SERVICE_CLIENT_SECRET" not in env
+
+    def test_noop_oauth_relation_broken_does_not_stop_workload_service(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        oauth_relation: testing.Relation,
+        mocker: MockerFixture,
+    ) -> None:
+        mock_stop = mocker.patch("ops.model.Container.stop")
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                oauth_relation,
+            ],
+            secrets=[api_token_secret],
+        )
+
+        state_out = context.run(context.on.relation_broken(oauth_relation), state)
+        mock_stop.assert_not_called()
+        assert state_out.unit_status == testing.ActiveStatus()
+
+    def test_standalone_preserves_running_noop_workload_when_unready(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        mocker: MockerFixture,
+    ) -> None:
+        noop_state = create_state(
+            relations=[database_relation, peer_relation, kratos_info_relation],
+            secrets=[api_token_secret],
+        )
+        running_state = context.run(
+            context.on.pebble_ready(noop_state.get_container(WORKLOAD_CONTAINER)),
+            noop_state,
+        )
+        assert running_state.unit_status == testing.ActiveStatus()
+
+        unready_rel = testing.Relation(
+            endpoint=PERMISSION_INGESTION_INTEGRATION_NAME,
+            interface="authorization_service_listener_info",
+            remote_app_name="authorization-service-listener",
+            remote_app_data={},
+        )
+        mock_stop = mocker.patch("ops.model.Container.stop")
+        state_with_rel = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                unready_rel,
+            ],
+            secrets=[api_token_secret],
+            containers=list(running_state.containers),
+        )
+        state_out = context.run(context.on.relation_created(unready_rel), state_with_rel)
+
+        mock_stop.assert_not_called()
+        assert (
+            state_out.get_container(WORKLOAD_CONTAINER).service_statuses[WORKLOAD_CONTAINER]
+            == testing.pebble.ServiceStatus.ACTIVE
+        )
+        env = (
+            state_out
+            .get_container(WORKLOAD_CONTAINER)
+            .layers["tenant-service"]
+            .services["tenant-service"]
+            .environment
+        )
+        assert env["PERMISSIONS_PUBLISHING_MODE"] == "noop"
+
+    def test_standalone_oauth_changed_publishes_client_id_and_transitions(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        oauth_relation: testing.Relation,
+        permission_ingestion_relation: testing.Relation,
+    ) -> None:
+        client_secret = testing.Secret(
+            id="tenant-service-client-secret",
+            tracked_content={"secret": "supersecret"},
+            latest_content={"secret": "supersecret"},
+        )
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                oauth_relation,
+                permission_ingestion_relation,
+            ],
+            secrets=[client_secret, api_token_secret],
+        )
+
+        state_out = context.run(context.on.relation_changed(oauth_relation), state)
+
+        assert state_out.unit_status == testing.ActiveStatus()
+        assert state_out.get_relation(permission_ingestion_relation.id).local_app_data == {
+            "client_id": "tenant-service-client-id"
+        }
+
+    def test_standalone_provider_clears_grpc_url_falls_back_to_noop_and_waits(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        oauth_relation: testing.Relation,
+        mocker: MockerFixture,
+    ) -> None:
+        client_secret = testing.Secret(
+            id="tenant-service-client-secret",
+            tracked_content={"secret": "supersecret"},
+            latest_content={"secret": "supersecret"},
+        )
+        cleared_rel = testing.Relation(
+            endpoint=PERMISSION_INGESTION_INTEGRATION_NAME,
+            interface="authorization_service_listener_info",
+            remote_app_name="authorization-service-listener",
+            remote_app_data={},
+        )
+        mock_stop = mocker.patch("ops.model.Container.stop")
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                oauth_relation,
+                cleared_rel,
+            ],
+            secrets=[client_secret, api_token_secret],
+        )
+
+        state_out = context.run(context.on.relation_changed(cleared_rel), state)
+
+        mock_stop.assert_not_called()
+        assert state_out.get_relation(cleared_rel.id).local_app_data == {
+            "client_id": "tenant-service-client-id"
+        }
+        assert state_out.unit_status == testing.WaitingStatus(
+            f"Waiting for {PERMISSION_INGESTION_INTEGRATION_NAME}"
+        )
+        env = (
+            state_out
+            .get_container(WORKLOAD_CONTAINER)
+            .layers["tenant-service"]
+            .services["tenant-service"]
+            .environment
+        )
+        assert env["PERMISSIONS_PUBLISHING_MODE"] == "noop"
+        assert "AUTHORIZATION_SERVICE_GRPC_ADDRESS" not in env
+        assert "SERVICE_CLIENT_SECRET" not in env
+
+    def test_standalone_non_leader_does_not_write_client_id(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        oauth_relation: testing.Relation,
+        permission_ingestion_relation: testing.Relation,
+    ) -> None:
+        client_secret = testing.Secret(
+            id="tenant-service-client-secret",
+            tracked_content={"secret": "supersecret"},
+            latest_content={"secret": "supersecret"},
+        )
+        state = create_state(
+            leader=False,
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                oauth_relation,
+                permission_ingestion_relation,
+            ],
+            secrets=[client_secret, api_token_secret],
+        )
+
+        state_out = context.run(
+            context.on.pebble_ready(state.get_container(WORKLOAD_CONTAINER)), state
+        )
+
+        assert state_out.get_relation(permission_ingestion_relation.id).local_app_data == {}
+
+    def test_standalone_transient_oauth_secret_error_fails_closed_and_keeps_client_id(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        oauth_relation: testing.Relation,
+        permission_ingestion_relation: testing.Relation,
+        mocker: MockerFixture,
+    ) -> None:
+        client_secret = testing.Secret(
+            id="tenant-service-client-secret",
+            tracked_content={"secret": "supersecret"},
+            latest_content={"secret": "supersecret"},
+        )
+        initial_state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                oauth_relation,
+                permission_ingestion_relation,
+            ],
+            secrets=[client_secret, api_token_secret],
+        )
+        running_state = context.run(
+            context.on.pebble_ready(initial_state.get_container(WORKLOAD_CONTAINER)),
+            initial_state,
+        )
+
+        mock_plan = mocker.patch("charm.PebbleService.plan")
+        mocker.patch(
+            "integrations.OAuthRequirer.get_provider_info",
+            side_effect=ops.SecretNotFoundError("not granted yet"),
+        )
+
+        state_out = context.run(context.on.config_changed(), running_state)
+
+        mock_plan.assert_not_called()
+        assert state_out.get_relation(permission_ingestion_relation.id).local_app_data == {
+            "client_id": "tenant-service-client-id"
+        }
+        assert state_out.unit_status == testing.WaitingStatus(
+            f"Waiting for {OAUTH_INTEGRATION_NAME} integration"
+        )
+        env = (
+            state_out
+            .get_container(WORKLOAD_CONTAINER)
+            .layers["tenant-service"]
+            .services["tenant-service"]
+            .environment
+        )
+        assert env["AUTHENTICATION_ENABLED"] is True
+
+    def test_noop_transient_oauth_secret_error_fails_closed(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        oauth_relation: testing.Relation,
+        mocker: MockerFixture,
+    ) -> None:
+        client_secret = testing.Secret(
+            id="tenant-service-client-secret",
+            tracked_content={"secret": "supersecret"},
+            latest_content={"secret": "supersecret"},
+        )
+        initial_state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                oauth_relation,
+            ],
+            secrets=[client_secret, api_token_secret],
+        )
+        running_state = context.run(
+            context.on.pebble_ready(initial_state.get_container(WORKLOAD_CONTAINER)),
+            initial_state,
+        )
+
+        mock_plan = mocker.patch("charm.PebbleService.plan")
+        mocker.patch(
+            "integrations.OAuthRequirer.get_provider_info",
+            side_effect=ops.SecretNotFoundError("not granted yet"),
+        )
+
+        state_out = context.run(context.on.config_changed(), running_state)
+
+        mock_plan.assert_not_called()
+        assert state_out.unit_status == testing.WaitingStatus(
+            f"Waiting for {OAUTH_INTEGRATION_NAME} integration"
+        )
+        env = (
+            state_out
+            .get_container(WORKLOAD_CONTAINER)
+            .layers["tenant-service"]
+            .services["tenant-service"]
+            .environment
+        )
+        assert env["AUTHENTICATION_ENABLED"] is True
+
+    def test_standalone_status_priority_missing_oauth_beats_unready_permission_ingestion(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+    ) -> None:
+        unready_rel = testing.Relation(
+            endpoint=PERMISSION_INGESTION_INTEGRATION_NAME,
+            interface="authorization_service_listener_info",
+            remote_app_name="authorization-service-listener",
+            remote_app_data={},
+        )
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                unready_rel,
+            ],
+            secrets=[api_token_secret],
+        )
+
+        state_out = context.run(context.on.relation_created(unready_rel), state)
+
+        assert state_out.unit_status == testing.BlockedStatus(
+            f"Missing integration {OAUTH_INTEGRATION_NAME}"
+        )
+
+    def test_standalone_non_leader_oauth_broken_does_not_clear_client_id(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        permission_ingestion_relation: testing.Relation,
+        oauth_relation: testing.Relation,
+    ) -> None:
+        rel_with_client_id = testing.Relation(
+            id=permission_ingestion_relation.id,
+            endpoint=PERMISSION_INGESTION_INTEGRATION_NAME,
+            interface="authorization_service_listener_info",
+            remote_app_name="authorization-service-listener",
+            local_app_data={"client_id": "tenant-service-client-id"},
+            remote_app_data=permission_ingestion_relation.remote_app_data,
+        )
+        state = create_state(
+            leader=False,
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                rel_with_client_id,
+                oauth_relation,
+            ],
+            secrets=[api_token_secret],
+        )
+
+        state_out = context.run(context.on.relation_broken(oauth_relation), state)
+
+        assert state_out.get_relation(rel_with_client_id.id).local_app_data == {
+            "client_id": "tenant-service-client-id"
+        }
+
+    def test_standalone_leader_elected_publishes_client_id(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        oauth_relation: testing.Relation,
+        permission_ingestion_relation: testing.Relation,
+    ) -> None:
+        client_secret = testing.Secret(
+            id="tenant-service-client-secret",
+            tracked_content={"secret": "supersecret"},
+            latest_content={"secret": "supersecret"},
+        )
+        state = create_state(
+            leader=True,
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                oauth_relation,
+                permission_ingestion_relation,
+            ],
+            secrets=[client_secret, api_token_secret],
+        )
+
+        state_out = context.run(context.on.leader_elected(), state)
+
+        assert state_out.get_relation(permission_ingestion_relation.id).local_app_data == {
+            "client_id": "tenant-service-client-id"
+        }
+
+    def test_standalone_secret_changed_updates_client_secret_in_pebble_layer(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        oauth_relation: testing.Relation,
+        permission_ingestion_relation: testing.Relation,
+    ) -> None:
+        client_secret = testing.Secret(
+            id="tenant-service-client-secret",
+            tracked_content={"secret": "old-secret"},
+            latest_content={"secret": "new-secret"},
+        )
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                oauth_relation,
+                permission_ingestion_relation,
+            ],
+            secrets=[client_secret, api_token_secret],
+        )
+
+        state_out = context.run(context.on.secret_changed(client_secret), state)
+
+        env = (
+            state_out
+            .get_container(WORKLOAD_CONTAINER)
+            .layers["tenant-service"]
+            .services["tenant-service"]
+            .environment
+        )
+        assert env["SERVICE_CLIENT_SECRET"] == "new-secret"
+
+    def test_standalone_invalid_client_id_logs_validation_error(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+        permission_ingestion_relation: testing.Relation,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        client_secret = testing.Secret(
+            id="tenant-service-client-secret",
+            tracked_content={"secret": "supersecret"},
+            latest_content={"secret": "supersecret"},
+        )
+        whitespace_oauth_rel = testing.Relation(
+            endpoint=OAUTH_INTEGRATION_NAME,
+            interface="oauth",
+            remote_app_name="hydra",
+            remote_app_data={
+                "issuer_url": "https://hydra.example.com",
+                "authorization_endpoint": "https://hydra.example.com/oauth2/auth",
+                "token_endpoint": "https://hydra.example.com/oauth2/token",
+                "introspection_endpoint": "https://hydra.example.com/admin/oauth2/introspect",
+                "userinfo_endpoint": "https://hydra.example.com/userinfo",
+                "jwks_endpoint": "https://hydra.example.com/.well-known/jwks.json",
+                "scope": "openid profile email",
+                "client_id": "   ",
+                "client_secret_id": "tenant-service-client-secret",
+            },
+        )
+        state = create_state(
+            relations=[
+                database_relation,
+                peer_relation,
+                kratos_info_relation,
+                whitespace_oauth_rel,
+                permission_ingestion_relation,
+            ],
+            secrets=[client_secret, api_token_secret],
+        )
+
+        with caplog.at_level("WARNING", logger="charm"):
+            state_out = context.run(
+                context.on.pebble_ready(state.get_container(WORKLOAD_CONTAINER)), state
+            )
+
+        assert state_out.get_relation(permission_ingestion_relation.id).local_app_data == {}
+        assert "Failed to publish client_id to permission-ingestion:" in caplog.text

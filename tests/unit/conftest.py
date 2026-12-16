@@ -10,7 +10,11 @@ from ops.model import Container, Unit
 from pytest_mock import MockerFixture
 
 from charm import TenantServiceOperatorCharm
-from constants import OAUTH_INTEGRATION_NAME, WORKLOAD_CONTAINER
+from constants import (
+    OAUTH_INTEGRATION_NAME,
+    PERMISSION_INGESTION_INTEGRATION_NAME,
+    WORKLOAD_CONTAINER,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -227,6 +231,18 @@ def oauth_relation() -> testing.Relation:
             "scope": "openid",
             "client_id": "tenant-service-client-id",
             "client_secret_id": "tenant-service-client-secret",
+        },
+    )
+
+
+@pytest.fixture
+def permission_ingestion_relation() -> testing.Relation:
+    return testing.Relation(
+        endpoint=PERMISSION_INGESTION_INTEGRATION_NAME,
+        interface="authorization_service_listener_info",
+        remote_app_name="authorization-service-listener",
+        remote_app_data={
+            "grpc_url": "authorization-service-listener:9091",
         },
     )
 

@@ -7,9 +7,14 @@ import base64
 import json
 import logging
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any
 from urllib.parse import urlparse
 
+import ops
+from authorization_service_listener_info import (
+    AuthorizationServiceListenerInfoRequirer,
+)
 from charms.certificate_transfer_interface.v1.certificate_transfer import (
     CertificateTransferRequires,
 )
@@ -19,7 +24,12 @@ from charms.hydra.v0.hydra_token_hook import (
     HydraHookProvider,
     ProviderData,
 )
-from charms.hydra.v0.oauth import ClientConfig, OAuthRequirer
+from charms.hydra.v0.oauth import (
+    ClientConfig,
+    DataValidationError,
+    OauthProviderConfig,
+    OAuthRequirer,
+)
 from charms.kratos.v0.kratos_login_webhook import (
     KratosLoginWebhookProvider,
 )
@@ -50,6 +60,7 @@ from constants import (
     PEER_INTEGRATION_NAME,
     PORT,
     POSTGRESQL_DSN_TEMPLATE,
+    STANDALONE_PUBLISHING_MODE,
 )
 from env_vars import EnvVars
 
@@ -361,8 +372,6 @@ class OAuthProviderData:
     allowed_scope: str = ""
     client_id: str = ""
     jwks_url: str = ""
-    token_endpoint: str = ""
-    client_secret: str = ""
 
     def to_env_vars(self) -> EnvVars:
         """Get OAuth env vars."""
@@ -379,6 +388,20 @@ class OAuthProviderData:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class OAuthServiceCredentials:
+    """OAuth2 client-credentials data from the oauth relation."""
+
+    token_endpoint: str = ""
+    client_id: str = ""
+    client_secret: str = field(default="", repr=False)
+
+    @property
+    def is_ready(self) -> bool:
+        """Whether all credential fields are populated."""
+        return bool(self.token_endpoint and self.client_id and self.client_secret)
+
+
 class OAuthIntegration:
     """Wraps the OAuth integration library."""
 
@@ -390,6 +413,32 @@ class OAuthIntegration:
         """Check if the oauth integration is ready."""
         return True if self._requirer.is_client_created() else False
 
+    def has_provider_info(self) -> bool:
+        """Check if OAuth provider info (including its client secret) can be loaded."""
+        return self._cached_provider_info is not None
+
+    @cached_property
+    def _cached_provider_info(self) -> OauthProviderConfig | None:
+        """OAuth provider info, fetched and cached once per charm instance."""
+        if not self._requirer.is_client_created():
+            return None
+        try:
+            return self._requirer.get_provider_info()
+        except (DataValidationError, ops.ModelError, KeyError) as exc:
+            logger.warning("OAuth provider info unavailable: %s", exc)
+            return None
+
+    def get_service_credentials(self) -> OAuthServiceCredentials:
+        """Return OAuth2 service client credentials, or empty credentials if unavailable."""
+        info = self._cached_provider_info
+        if not info:
+            return OAuthServiceCredentials()
+        return OAuthServiceCredentials(
+            token_endpoint=info.token_endpoint or "",
+            client_id=info.client_id or "",
+            client_secret=info.client_secret or "",
+        )
+
     def get_oauth_provider_data(
         self,
         allowed_subjects: str = "",
@@ -398,15 +447,13 @@ class OAuthIntegration:
         issuer: str = "",
     ) -> OAuthProviderData:
         """Get the OAuth provider data."""
-        if self._requirer.is_client_created() and (info := self._requirer.get_provider_info()):
+        if info := self._cached_provider_info:
             return OAuthProviderData(
                 auth_enabled=True,
                 oidc_issuer_url=info.issuer_url,
                 allowed_subjects=allowed_subjects,
                 allowed_scope=allowed_scope,
-                token_endpoint=info.token_endpoint,
-                client_id=info.client_id,
-                client_secret=info.client_secret,
+                client_id=info.client_id or "",
             )
 
         if issuer:
@@ -460,3 +507,43 @@ class TLSCertificates:
         ca_bundle = "\n".join(sorted(ca_certs))
 
         return cls(ca_bundle=ca_bundle)
+
+
+@dataclass(frozen=True, slots=True)
+class PermissionIngestionData:
+    """The data source for standalone permission event publishing.
+
+    ``grpc_url`` published by ``authorization_service_listener_info`` (from
+    ``authorization-service-listener``) is a scheme-free ``host:port`` string
+    (matching ``sso_service_info`` and ``tenant_service_info``), as required by
+    ``AUTHORIZATION_SERVICE_GRPC_ADDRESS`` for ``google.golang.org/grpc.NewClient``.
+    """
+
+    grpc_url: str = ""
+    token_endpoint: str = ""
+    client_id: str = ""
+    client_secret: str = field(default="", repr=False)
+
+    def to_env_vars(self) -> EnvVars:
+        """Get standalone permission publishing env vars."""
+        return {
+            "PERMISSIONS_PUBLISHING_MODE": STANDALONE_PUBLISHING_MODE,
+            "AUTHORIZATION_SERVICE_GRPC_ADDRESS": self.grpc_url,
+            "SERVICE_TOKEN_URL": self.token_endpoint,
+            "SERVICE_CLIENT_ID": self.client_id,
+            "SERVICE_CLIENT_SECRET": self.client_secret,
+        }
+
+    @classmethod
+    def load(
+        cls,
+        requirer: AuthorizationServiceListenerInfoRequirer,
+        credentials: OAuthServiceCredentials,
+    ) -> "PermissionIngestionData":
+        """Load the authorization-service-listener gRPC URL and OAuth client credentials."""
+        return cls(
+            grpc_url=requirer.get_grpc_url() or "",
+            token_endpoint=credentials.token_endpoint,
+            client_id=credentials.client_id,
+            client_secret=credentials.client_secret,
+        )
