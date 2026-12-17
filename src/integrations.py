@@ -15,6 +15,17 @@ import ops
 from authorization_service_listener_info import (
     AuthorizationServiceListenerInfoRequirer,
 )
+from charmlibs.interfaces.istio_ingress_route import (
+    BackendRef,
+    HTTPPathMatch,
+    HTTPPathMatchType,
+    HTTPRoute,
+    HTTPRouteMatch,
+    IstioIngressRouteConfig,
+    IstioIngressRouteRequirer,
+    Listener,
+    ProtocolType,
+)
 from charms.certificate_transfer_interface.v1.certificate_transfer import (
     CertificateTransferRequires,
 )
@@ -50,8 +61,11 @@ from ops.model import Model
 from pydantic import AnyHttpUrl
 
 from constants import (
+    API_PATH_PREFIXES,
     CERTIFICATE_TRANSFER_INTEGRATION_NAME,
     HYDRA_TOKEN_HOOK_INTEGRATION_NAME,
+    INGRESS_HTTP_PORT,
+    INGRESS_HTTPS_PORT,
     INTERNAL_ROUTE_INTEGRATION_NAME,
     KRATOS_LOGIN_WEBHOOK_INTEGRATION_NAME,
     KRATOS_REGISTRATION_WEBHOOK_INTEGRATION_NAME,
@@ -123,6 +137,44 @@ class InternalIngressData:
     def secured(self) -> bool:
         """Check if the ingress URL uses HTTPS."""
         return self.url is not None and self.url.scheme == "https"
+
+
+@dataclass(frozen=True, slots=True)
+class PublicRouteData:
+    """The data source from the public-route integration.
+
+    The management API on a public Istio gateway, which the Authorization Service must guard:
+    the charm cannot tell whether it does. One route with a prefix match per
+    API_PATH_PREFIXES, the paths as the service has them.
+    """
+
+    config: IstioIngressRouteConfig
+
+    @classmethod
+    def load(cls, requirer: IstioIngressRouteRequirer) -> "PublicRouteData":
+        """Load the route from the relation."""
+        model, app = requirer._charm.model.name, requirer._charm.app.name
+        port = INGRESS_HTTPS_PORT if requirer.tls_enabled else INGRESS_HTTP_PORT
+        listener = Listener(port=port, protocol=ProtocolType.HTTP)
+        return cls(
+            config=IstioIngressRouteConfig(
+                model=model,
+                listeners=[listener],
+                http_routes=[
+                    HTTPRoute(
+                        name=f"{app}-api",
+                        listener=listener,
+                        matches=[
+                            HTTPRouteMatch(
+                                path=HTTPPathMatch(type=HTTPPathMatchType.PathPrefix, value=prefix)
+                            )
+                            for prefix in API_PATH_PREFIXES
+                        ],
+                        backends=[BackendRef(service=app, port=PORT)],
+                    )
+                ],
+            )
+        )
 
 
 @dataclass(frozen=True)

@@ -15,6 +15,7 @@ output "requires" {
     receive-ca-cert      = "receive-ca-cert"
     pg-database          = "pg-database"
     internal-route       = "internal-route"
+    public-route         = "public-route"
     kratos-info          = "kratos-info"
     permission-ingestion = "permission-ingestion"
   }
