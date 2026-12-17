@@ -1,6 +1,7 @@
 # Copyright 2025 Canonical Ltd.
 # See LICENSE file for licensing details.
 
+import json
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -203,6 +204,39 @@ class TestConfigChangedEvent:
 
         assert state_out.unit_status == testing.ActiveStatus()
         mocked_charm_holistic_handler.assert_called_once()
+
+
+class TestPublicRoute:
+    def test_leader_submits_the_public_route(
+        self,
+        context: testing.Context,
+        database_relation: testing.Relation,
+        peer_relation: testing.PeerRelation,
+        kratos_info_relation: testing.Relation,
+        api_token_secret: testing.Secret,
+    ) -> None:
+        public_route = testing.Relation(
+            endpoint="public-route",
+            interface="istio_ingress_route",
+            remote_app_name="istio-ingress",
+            remote_app_data={"external_host": "api.example.com", "tls_enabled": "True"},
+        )
+        state = create_state(
+            relations=[database_relation, peer_relation, kratos_info_relation, public_route],
+            secrets=[api_token_secret],
+        )
+
+        state_out = context.run(context.on.relation_changed(public_route), state)
+
+        config = json.loads(state_out.get_relation(public_route.id).local_app_data["config"])
+        assert config["listeners"][0]["port"] == 443
+        (route,) = config["http_routes"]
+        assert [(m["path"]["type"], m["path"]["value"]) for m in route["matches"]] == [
+            ("PathPrefix", "/api/v0/tenants"),
+            ("PathPrefix", "/api/v0/users"),
+            ("PathPrefix", "/api/v0/me/tenants"),
+        ]
+        assert [b["port"] for b in route["backends"]] == [8080]
 
 
 class TestIngressReadyEvent:

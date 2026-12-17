@@ -132,6 +132,19 @@ wheels = [
 ]
 
 [[package]]
+name = "charmlibs-interfaces-istio-ingress-route"
+version = "1.0.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "ops" },
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ff/8e/9b299e42271bc3419415a856941230889812bc613c2b21a84927c75be450/charmlibs_interfaces_istio_ingress_route-1.0.2.tar.gz", hash = "sha256:da46c3ad5549277d4571e01d7232c2f19fe4579af9a92f558efa226530bfc72b", size = 32279, upload-time = "2026-06-17T10:22:20.025Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/31/a6/aaba64a87afc43c84ec474a615e33108bfeeb4d0eb720a9b79352046d22a/charmlibs_interfaces_istio_ingress_route-1.0.2-py3-none-any.whl", hash = "sha256:f8a7235403acef406053677a7a74019cd6278e94a17bba2f86cd0b3704a449e0", size = 10249, upload-time = "2026-06-17T10:22:18.81Z" },
+]
+
+[[package]]
 name = "charset-normalizer"
 version = "3.5.3"
 source = { registry = "https://pypi.org/simple" }
@@ -2173,6 +2186,7 @@ version = "0.0.0"
 source = { virtual = "." }
 dependencies = [
     { name = "authorization-service-listener-info" },
+    { name = "charmlibs-interfaces-istio-ingress-route" },
     { name = "cosl" },
     { name = "jinja2" },
     { name = "jsonschema" },
@@ -2231,6 +2245,7 @@ unit = [
 [package.metadata]
 requires-dist = [
     { name = "authorization-service-listener-info", git = "https://github.com/canonical/authorization-service-listener-operator?subdirectory=interfaces%2Fauthorization_service_listener_info&rev=2e553c75c76672c28b086d69984006e6dbc2787a" },
+    { name = "charmlibs-interfaces-istio-ingress-route", specifier = "==1.0.2" },
     { name = "cosl", specifier = "~=1.12.1" },
     { name = "jinja2" },
     { name = "jsonschema" },

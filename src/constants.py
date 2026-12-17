@@ -26,6 +26,10 @@ CERTIFICATES_PATH = Path("/etc/ssl/certs/")
 CERTIFICATES_FILE = Path(CERTIFICATES_PATH / "ca-certificates.crt")
 
 INTERNAL_ROUTE_INTEGRATION_NAME = "internal-route"
+PUBLIC_ROUTE_INTEGRATION_NAME = "public-route"
+API_PATH_PREFIXES = ("/api/v0/tenants", "/api/v0/users", "/api/v0/me/tenants")
+INGRESS_HTTP_PORT = 80
+INGRESS_HTTPS_PORT = 443
 PROMETHEUS_SCRAPE_INTEGRATION_NAME = "metrics-endpoint"
 LOGGING_INTEGRATION_NAME = "logging"
 GRAFANA_DASHBOARD_INTEGRATION_NAME = "grafana-dashboard"

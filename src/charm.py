@@ -15,6 +15,7 @@ import requests
 from authorization_service_listener_info import (
     AuthorizationServiceListenerInfoRequirer,
 )
+from charmlibs.interfaces.istio_ingress_route import IstioIngressRouteRequirer
 from charms.certificate_transfer_interface.v1.certificate_transfer import (
     CertificateTransferRequires,
 )
@@ -62,6 +63,7 @@ from constants import (
     PERMISSION_INGESTION_INTEGRATION_NAME,
     PORT,
     PROMETHEUS_SCRAPE_INTEGRATION_NAME,
+    PUBLIC_ROUTE_INTEGRATION_NAME,
     TEMPO_TRACING_INTEGRATION_NAME,
     WORKLOAD_CONTAINER,
 )
@@ -82,6 +84,7 @@ from integrations import (
     OAuthIntegration,
     PeerData,
     PermissionIngestionData,
+    PublicRouteData,
     TenantServiceInfoIntegration,
     TLSCertificates,
     TracingData,
@@ -155,6 +158,9 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             self.model.get_relation(INTERNAL_ROUTE_INTEGRATION_NAME),  # type: ignore[arg-type]  # relation may be None; TraefikRouteRequirer accepts this
             INTERNAL_ROUTE_INTEGRATION_NAME,
             raw=True,
+        )
+        self.public_route = IstioIngressRouteRequirer(
+            self, relation_name=PUBLIC_ROUTE_INTEGRATION_NAME
         )
 
         self.metrics_endpoint = MetricsEndpointProvider(
@@ -324,6 +330,14 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             self._on_internal_route_changed,
         )
 
+        # Public route
+        self.framework.observe(
+            self.on[PUBLIC_ROUTE_INTEGRATION_NAME].relation_changed, self._on_holistic_handler
+        )
+        self.framework.observe(
+            self.on[PUBLIC_ROUTE_INTEGRATION_NAME].relation_broken, self._on_holistic_handler
+        )
+
     @cached_property
     def _cached_internal_ingress(self) -> InternalIngressData:
         """Internal ingress data, computed once per charm instance."""
@@ -472,6 +486,12 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             self.internal_ingress.submit_to_traefik(internal_route_config)
         return True
 
+    def _ensure_public_route(self) -> bool:
+        """Ensure the public route is submitted to the Istio ingress."""
+        if self.unit.is_leader() and self.public_route.is_ready():
+            self.public_route.submit_config(PublicRouteData.load(self.public_route).config)
+        return True
+
     def _ensure_database_migration(self) -> bool:
         """Ensure database migrations are up to date."""
         if migration_is_ready(self):
@@ -579,6 +599,7 @@ class TenantServiceOperatorCharm(ops.CharmBase):
             self._ensure_kratos_login_webhook,
             self._ensure_tenant_service_info,
             self._ensure_internal_ingress,
+            self._ensure_public_route,
             self._ensure_database_migration,
             self._ensure_tls,
         ]:

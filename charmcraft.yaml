@@ -191,6 +191,12 @@ requires:
     description: |
       Allows the charm to be exposed for cross-cluster communication, needed
       for cases where network topology is more complex than just one k8s cluster
+  public-route:
+    interface: istio_ingress_route
+    limit: 1
+    optional: true
+    description: |
+      Exposes the management API publicly; relate it to a gateway endpoint that authorizes each request.
   pg-database:
     interface: postgresql_client
     optional: false
