@@ -105,7 +105,7 @@ class CommandLine:
         Returns:
             The command output.
         """
-        cmd = ["tenant-service", "tenant", "create", name]
+        cmd = ["tenant-service", "tenant", "create", name, "--skip-membership"]
         cmd.extend(self._grpc_flags(token))
         stdout, _ = self._run_cmd(
             cmd,

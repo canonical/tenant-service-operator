@@ -56,6 +56,9 @@ See `internal/config/specs.go` in the tenant-service repo for the full list.
 - `PERMISSIONS_PUBLISHING_MODE` (`"standalone"` when integrated, `"noop"` otherwise),
   `AUTHORIZATION_SERVICE_GRPC_ADDRESS`
 
+**From the sts-info integration:**
+- `AUTHENTICATION_HTTP_JWKS_URL`
+
 **From charm config:**
 - `LOG_LEVEL`, `PORT`, `GRPC_PORT`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`,
   `INVITATION_LIFETIME`
@@ -123,6 +126,7 @@ Secrets                     ──→                        ──→ Relation 
 |---------------|-----------|-----------|---------|---------|
 | `oauth` | `oauth` | requires | `charms.hydra.v0.oauth` | Receive OAuth2/OIDC provider info and client credentials |
 | `permission-ingestion` | `authorization_service_listener_info` | requires | `authorization_service_listener_info` | Receive the Authorization Service Listener gRPC address (`AUTHORIZATION_SERVICE_GRPC_ADDRESS`, scheme-free `host:port`) to enable `"standalone"` permission event publishing (`PERMISSIONS_PUBLISHING_MODE="standalone"`) and advertise this charm's OAuth2 `client_id`; requires the `oauth` integration (which overrides manual `authn_issuer` / `authn_jwks_url` config) |
+| `sts-info` | `sts_info` | requires | `charms.secure_token_service.v0.sts_info` | Receive the URL of the Secure Token Service's key set (`AUTHENTICATION_HTTP_JWKS_URL`): the HTTP API admits only the tokens the gateway forwards, the gRPC API keeps the tokens of `oauth` or `authn_issuer`. No effect without `oauth` or `authn_issuer` |
 | `logging` | `loki_push_api` | requires | `charms.loki_k8s.v1.loki_push_api` | Forward logs to Loki |
 | `tracing` | `tracing` | requires | `charms.tempo_coordinator_k8s.v0.tracing` | Send traces to Tempo |
 | `internal-route` | `traefik_route` | requires | `charms.traefik_k8s.v0.traefik_route` | Cross-cluster internal ingress |
@@ -160,6 +164,7 @@ Secrets                     ──→                        ──→ Relation 
   internal-route ◄──────────┤
   receive-ca-cert ◄─────────┤
   permission-ingestion ◄────┤
+  sts-info ◄────────────────┤
                             │
                     peers: tenant-service
 ```
@@ -263,6 +268,7 @@ Status is reported via `_on_collect_status` (Juju `collect-unit-status` hook):
 | Missing `pg-database` | `BlockedStatus("Missing integration pg-database")` |
 | Database not created | `WaitingStatus("Waiting for database creation")` |
 | Missing `kratos-info` | `BlockedStatus("Missing integration kratos-info")` |
+| `sts-info` related, its data empty or invalid | `WaitingStatus("Waiting for sts-info data")` |
 | Migration pending (leader) | `WaitingStatus("Waiting for database migration")` |
 | Migration pending (non-leader) | `WaitingStatus("Waiting for leader unit to run the migration")` |
 | Migration check failed | `BlockedStatus("Migration check failed: ...")` |
@@ -271,6 +277,7 @@ Status is reported via `_on_collect_status` (Juju `collect-unit-status` hook):
 | Missing `oauth` (when `permission-ingestion` is integrated) | `BlockedStatus("Missing integration oauth")` |
 | Unready `permission-ingestion` (when integrated) | `WaitingStatus("Waiting for permission-ingestion")` |
 | Workload service not running (evaluated after integration & migration statuses) | `WaitingStatus("Waiting for the service to start")` |
+| `sts-info` related, no `oauth` or `authn_issuer` | `ActiveStatus("Ignoring sts-info integration: authentication is disabled")` |
 | Resource patch failed | from `KubernetesComputeResourcesPatch.get_status()` |
 | All good | `ActiveStatus()` |
 
@@ -305,6 +312,7 @@ Environment variables are composed from multiple `EnvVarConvertible` sources:
 - `OAuthProviderData`
 - `KratosInfoData` (new — provides `KRATOS_ADMIN_URL`)
 - `PermissionIngestionData` (when `permission-ingestion` is integrated — provides `PERMISSIONS_PUBLISHING_MODE="standalone"`, `AUTHORIZATION_SERVICE_GRPC_ADDRESS`, `SERVICE_TOKEN_URL`, `SERVICE_CLIENT_ID`, and `SERVICE_CLIENT_SECRET`)
+- `StsInfoData`
 
 ## 11. gRPC Exposure
 
@@ -342,6 +350,8 @@ juju integrate tenant-service:oauth hydra
 
 # Authorization Service Listener (enables standalone permission publishing)
 juju integrate tenant-service:permission-ingestion authorization-service-listener:authorization-service-listener-info
+# Secure Token Service (the tokens the gateway forwards)
+juju integrate tenant-service:sts-info secure-token-service
 
 # Observability
 juju integrate tenant-service:logging loki

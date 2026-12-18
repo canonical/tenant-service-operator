@@ -18,6 +18,7 @@ output "requires" {
     public-route         = "public-route"
     kratos-info          = "kratos-info"
     permission-ingestion = "permission-ingestion"
+    sts-info             = "sts-info"
   }
 }
 
