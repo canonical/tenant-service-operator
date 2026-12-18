@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.3.0](https://github.com/canonical/tenant-service-operator/compare/v1.2.0...v1.3.0) (2026-12-18)
+
+
+### Features
+
+* add the sts-info integration ([8cb5e7e](https://github.com/canonical/tenant-service-operator/commit/8cb5e7eb9fcc14860c16278a45fc114f9475941b))
+* add the sts-info integration ([#108](https://github.com/canonical/tenant-service-operator/issues/108)) ([6ba6b99](https://github.com/canonical/tenant-service-operator/commit/6ba6b99fe2e5eb48a5b0bfa1e0bef95e91e698b3))
+* expose the management API on a public Istio route ([a611388](https://github.com/canonical/tenant-service-operator/commit/a611388bab1c60fb90a91eee4e8e1e61a9155bc2))
+* expose the management API on a public Istio route ([#122](https://github.com/canonical/tenant-service-operator/issues/122)) ([bb4388b](https://github.com/canonical/tenant-service-operator/commit/bb4388b34028ff8447cd802a09dbaae33e563f87))
+* integrate with `authorization-service-listener-info` to support standalone mode ([#111](https://github.com/canonical/tenant-service-operator/issues/111)) ([d8ab6f2](https://github.com/canonical/tenant-service-operator/commit/d8ab6f2f8aabb44ed2355f31d3b158f6eefa08cb))
+* integrate with authorization-service-listener-info to support standalone mode ([9d02c66](https://github.com/canonical/tenant-service-operator/commit/9d02c66724dbbd0f2c7e7c4bb77f3a753a7deb40))
+
+
+### Bug Fixes
+
+* report sts-info data that is missing or ignored ([2126112](https://github.com/canonical/tenant-service-operator/commit/21261125e9c4240b026b59b2c271b589559a7974))
+* run tenant-service v0.7.0 ([03ad152](https://github.com/canonical/tenant-service-operator/commit/03ad1525d8c5d1d5f976fc42441f1ee8809b9a9e))
+* tell a pending oauth client from disabled authentication ([60bfbfc](https://github.com/canonical/tenant-service-operator/commit/60bfbfcd1d3aa6401c38847da9607337377b0670))
+
 ## [1.2.0](https://github.com/canonical/tenant-service-operator/compare/v1.1.2...v1.2.0) (2026-12-07)
 
 
